@@ -87,6 +87,11 @@ Receiver sinks
   PortClaim.exe           mapping UI; owns :27184 when healthy
 ```
 
+Optional mini keyboard: **MK/1 media taps over authenticated HTTP on the same
+control port**, with a private exclusive lease, no UDP port and no bulk Connect.
+Its mapper also provides an explicit prepare/confirm/apply programming flow.
+See [Mini keyboard](docs/minikey.md).
+
 Optional webcam: **MJPEG/1 over authenticated HTTP on the same control port**,
 not a new UDP port. Video-only Linux receiver preview, disabled on the hub until
 explicit operator opt-in and never included in bulk Connect. See [Webcam](docs/webcam.md).
@@ -114,6 +119,8 @@ Fail closed. There is no baked hub IP, dest IP, or token in the tree.
 | `USB_LOOM_SSH_TARGET` | `root@HUB` for `deploy/Deploy-Hub.ps1`. |
 | `USB_LOOM_SIDESTICK` | Optional path to SidestickBridge (T.A320 → ViGEm). |
 | `USB_LOOM_CAMERA_ENABLED` | Hub-only opt-in, exactly `1`; unset/other values disable webcam claims. |
+| `USB_LOOM_MINIKEY_ENABLED` | Hub-only opt-in, exactly `1`, for explicit MINI programming and media claims; no startup USB access. |
+| `USB_LOOM_BLUETOOTH_ENABLED` | Hub-only opt-in, exactly `1`, for explicit Bluetooth discovery/pair/save/connect controls; no startup scan or headset audio forwarding. |
 | `USB_LOOM_CAMERA_DEVICE` | Optional hub-only stable `/dev/v4l/by-id/…` or `by-path/…` source selector. |
 | `USB_LOOM_CAMERA_OUTPUT` | Receiver-only, separately provisioned dedicated virtual `/dev/videoN`; no default. |
 | `USB_LOOM_STORAGE_SSH` | Optional receiver-only dedicated restricted SSH alias for explicit read-only Storage; no fallback or auto-connect. |
@@ -445,6 +452,7 @@ profile; no compositor or dictation keybinding is installed automatically.
 | `mic` | Native-rate AU10 → PipeWire `portclaim_mic`; Handy records `portclaim_mic.monitor` |
 | `ta320` | Claim only. SidestickBridge stays Windows. |
 | `webcam` | Explicit MJPEG HTTP pull → FFmpeg → dedicated `PortClaim Camera` V4L2 loopback (preview) |
+| Mini keyboard | Explicit MK/1 HTTP pull → dedicated media-only uinput device; mapper owns Start/Stop |
 
 Xbox stick direction is normalized at the receiver's platform boundary: Linux
 keeps evdev's negative-up Y axes; Windows converts them to XInput's positive-up
@@ -468,6 +476,34 @@ resampling each packet in Python. Xbox injection ignores duplicate state updates
 and neutralizes held input when the stream goes stale.
 
 ---
+
+## Mini keyboard mapper
+
+The receiver's **Mini keyboard mapper…** button integrates the MINI `1189:8890`
+three-button/one-dial device. Inspect the hub, **explicitly select its current USB
+connection**, edit/save a desired profile, then **Prepare selected device →
+Confirm & apply**. Programming is on the USB-owning hub, never through a Windows
+vendor executable. Live writes support only the exact reviewed descriptors and
+**report3, layer 1**; other variants/layers remain offline previews.
+
+**Start media here / Stop media** claims a private HTTP stream and injects only
+six media actions: previous, play/pause, next, mute and volume down/up. Linux uses
+`PortClaim Media Keys` uinput; Windows uses checked SendInput media taps. Ordinary
+C/typing/mouse input is suppressed. Each fresh press/notch produces one tap;
+held-key repeats are deliberately ignored. Claims do not steal an active owner,
+and errors/disconnects do not automatically reconnect. Close or Quit stops media.
+Nothing is claimed or programmed on startup or bulk Connect.
+
+The hub must opt in with `USB_LOOM_MINIKEY_ENABLED=1` and have `libusb-1.0`.
+Profiles are desired mappings, **not readback or backups**. Confirmation explicitly
+accepts no verified rollback and possible partial saves. An uncertain write is
+journaled and blocks another write until operator review; no silent retry.
+
+The left-button Play/Pause command and persistence across unplug/replug were
+verified on one device. Other assignments and integrated native injection still
+need acceptance testing. Source/repository shipment does not install either end,
+restart services or program the remaining controls. See [mini-keyboard mapper](docs/minikey.md)
+for protocol, journal recovery, tests, deployment and rollback boundaries.
 
 ## Webcam (Linux receiver preview)
 
@@ -518,6 +554,27 @@ See [storage setup, limits, security and acceptance](docs/storage.md). Dedicated
 SSH access, filesystem condition, mount visibility and real transfers remain
 separate deployment gates. Do not reuse a hub administrator/root key.
 
+## Hub Bluetooth
+
+**Hub Bluetooth** opens a separate device manager for the hub's dongle. Refresh
+known/saved devices, run a bounded Search, **Pair & save**, answer pairing prompts,
+and **Connect / Disconnect / Forget** from the Receiver. BlueZ stores the bonds
+and trust; no manual agent-assisted pairing is required once this is deployed.
+Multiple dongles require an explicit selection. Nothing scans or pairs on startup.
+
+This controls **hub Bluetooth**, not the Receiver's local adapter. Pairing a
+headset does **not** forward workstation audio to the hub; audio transport/profile
+setup is separate. Existing supported Bluetooth input devices still use their
+normal PortClaim capture/claim path. Disconnect/Forget can interrupt hub input.
+
+The hub must opt in and have BlueZ plus `python3-dbus-next`; the Receiver gains
+no Linux Bluetooth dependency. The existing control channel is normally trusted-
+LAN HTTP, not encrypted. See [Bluetooth setup, security, API, tests and upgrade
+acceptance](docs/bluetooth.md). Existing installations require a reviewed upgrade
+and service-interruption window; source tests do not establish live pairing.
+
+---
+
 ## Extending a claim
 
 PortClaim **claims the port** and delivers a stable LAN stream. It does
@@ -533,6 +590,7 @@ host → what the OS or game sees.
 | `mic` | AU10 `:27183` | `mic_sink` → VB-CABLE or PipeWire `portclaim_mic` | Handy records CABLE Output / `portclaim_mic.monitor` |
 | `xboxelite` | SB10 `:27185` | `xbox_sink` identity ViGEm | Xbox 360 pad (not SidestickBridge) |
 | `webcam` | MJPEG/1 HTTP `:27180` (pull) | Linux FFmpeg + dedicated v4l2loopback | PortClaim Camera (video only; preview) |
+| Mini keyboard | MK/1 HTTP `:27180` (pull) | In-process media-only uinput / SendInput | Six allowlisted media taps; no ordinary typing |
 
 ### Example — T.A320 + SidestickBridge + Starfield
 
@@ -590,24 +648,25 @@ flowchart LR
 | Contacts / gestures | `hub/trackpad.py` (not an `Adapter`) | TP10/N1 | Native Linux touchpad / Windows GestureEngine |
 | PCM | `hub/audio.py` | AU10 | `mic_sink` → VB-CABLE or PipeWire `portclaim_mic` |
 | UVC camera | `hub/webcam.py`, `hub/v4l2_capture.py` | Authenticated MJPEG/1 HTTP pull | Linux-only dedicated V4L2 loopback |
+| MINI media keyboard | `hub/minikey_control.py`, `hub/minikey_backend.py` | Authenticated MK/1 HTTP pull; private lease | Linux media-only uinput / Windows SendInput |
 
 Today’s HID names: `ta320`, `xboxelite`, `generic`. `generic` is a
 fallback stick, not a license to skip `matches()`.
 
 A new *kind* needs its own bounded protocol contract. For new UDP kinds, use a
 new `proto/` magic and port rather than overload TP10 / SB10 / AU10. Webcam is the
-exception to the UDP transport pattern: multipart framing and private leases on
+exception to the UDP transport pattern, alongside MK/1 media: private leases on
 the authenticated control HTTP port; no image fragmentation in HID packets.
 
 ### Checklist
 
 1. **Hub capture** — new `Adapter` or a dedicated hub module. `GET /v1/devices` must list it.
-2. **Claim** — `CLAIMABLE` in `hub/server.py`. Names in `ADAPTERS` are already claimable; `mic`, `magictrackpad` and opt-in `webcam` are extras. Webcam has a separate lease lifecycle, never a startup capture thread.
+2. **Claim** — `CLAIMABLE` in `hub/server.py`. Names in `ADAPTERS` are already claimable; `mic`, `magictrackpad` and opt-in `webcam` are extras. Webcam and mini-keyboard media have separate lease lifecycles, never startup capture threads. MINI uses `/v1/minikey/claim` from its explicit mapper, not the generic UDP claim route.
 3. **Transport** — UDP adapters use `DEFAULT_PORTS` in `client/common/claims.py` and constants in `proto/`. Webcam instead uses the existing HTTP port and must stay out of bulk `CONNECT`/UDP ports.
 4. **Udev** — vid/pid stay-powered + `SYSTEMD_WANTS=usb-loom-hub.service` in `deploy/99-usb-loom.rules`. `deploy/install.sh` must install any new `hub/*.py` / `proto/*.py`.
 5. **Sink or sidecar** — in-process in `client/ui.py`'s `_ensure_sinks`, or an external mapper via env (`USB_LOOM_SIDESTICK`). Do not share one ViGEm window across two adapters.
 6. **Receiver pane** — `SUPPORTED` and `_build_*_pane` in `client/ui.py`. Dest label from the Dest field. Copy states where mapping lives (this window vs sidecar).
-7. **Settings** — inject-side knobs only. `%LOCALAPPDATA%\portclaim\` with live reload (`trackpad.json` is the template). Hub stays dumb capture.
+7. **Settings** — inject-side knobs live under `%LOCALAPPDATA%\portclaim\` (Linux: `$XDG_CONFIG_HOME/portclaim/`, default `~/.config/portclaim/`), with `trackpad.json` as the live-reload example. The mini-keyboard editor separately saves a desired programming profile in `minikey.json`; it is applied only through explicit prepare/confirm, never auto-reloaded by a sink or mistaken for hub/device state. Hub capture does not interpret desktop actions.
 8. **Tests** — use `tests/common/`, `tests/hub/`, `tests/linux/` or `tests/windows/`; keep shared changes covered on both OSes.
 9. **Docs** — protocol block, Extending-a-claim table, this section. Freeze `PortClaim.exe` if client changed. Bounce the hub **only** when hub / proto / udev / `install.sh` changed.
 
@@ -693,6 +752,13 @@ OS-chrome swipes (Mission Control, desktop switch) are still mostly off.
 | `hub/storage.py`, `proto/storage_wire.py` | Standalone read-only SSH helper and bounded file framing; not a UDP claim |
 | `hub/storage_unmount.py`, `deploy/storage-unmount-command` | Optional root-only selected-volume unmount; separate restricted key, no force/lazy or mount capability |
 | `client/common/storage.py`, `client/storage_ui.py` | Explicit volume browser, text preview and verified no-overwrite import |
+| `hub/bluetooth_control.py`, `hub/bluetooth_bluez.py` | Optional bounded BlueZ discovery/pair/save/connect operations and scoped pairing agent |
+| `client/common/bluetooth.py`, `client/bluetooth_ui.py`, `docs/bluetooth.md` | Explicit hub Bluetooth window, HTTP client and operator/acceptance guide |
+| `client/minikey_ui.py`, `client/common/minikey.py` | Mini-keyboard profiles, explicit target, prepare/confirm/apply and claim controls |
+| `hub/minikey.py`, `hub/minikey_backend.py`, `hub/minikey_control.py` | Cached inventory, exact-target USB/evdev, owner-bound operations and durable uncertainty journal |
+| `proto/minikey.py`, `proto/minikey_media.py` | Strict profiles/report buffers and bounded MK/1 media framing |
+| `client/common/minikey_receiver.py`, `client/{linux,windows}/minikey.py` | Explicit media stream and dedicated allowlisted platform sinks |
+| `docs/minikey.md` | MINI protocol/evidence, deployment, journal recovery, tests and remaining acceptance gates |
 | `docs/storage.md` | Storage policy, restricted SSH prerequisites, filesystem caveats and gates |
 | Adding a device | This README section + the matching capture module |
 | `client/linux/` | Native touchpad, PipeWire, uinput factories, tray/signal lifecycle |

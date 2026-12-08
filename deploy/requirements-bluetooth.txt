@@ -1,0 +1,4 @@
+# Optional hub transport / private-D-Bus CI tests, NOT receiver dependencies.
+# Debian hub installation uses python3-dbus-next (0.2.3) from its distribution.
+# The small OwnedMessageBus compatibility adapter is tested against this version.
+dbus-next==0.2.3

@@ -5,6 +5,10 @@ set -eu
 
 TOKEN="${USB_LOOM_TOKEN:-}"
 CONTROL="${USB_LOOM_CONTROL_PORT:-27180}"
+BLUETOOTH=0
+MINIKEY=0
+if [ "${USB_LOOM_MINIKEY_ENABLED:-}" = "1" ]; then MINIKEY=1; fi
+if [ "${USB_LOOM_BLUETOOTH_ENABLED:-}" = "1" ]; then BLUETOOTH=1; fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -33,7 +37,11 @@ export DEBIAN_FRONTEND=noninteractive
 # Only install what is missing. Do not list systemd/openssh — a reinstall
 # of those pulls security bumps and can bounce the only console.
 need=""
-for pkg in python3 alsa-utils; do
+packages="python3 alsa-utils"
+if [ "$MINIKEY" = "1" ]; then packages="$packages libusb-1.0-0"; fi
+# Opt-in only; the receiver never installs or runs a local Bluetooth backend.
+if [ "$BLUETOOTH" = "1" ]; then packages="$packages bluez python3-dbus-next"; fi
+for pkg in $packages; do
   if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
     need="$need $pkg"
   fi
@@ -53,6 +61,11 @@ sh "$HERE/fan-quiet.sh"
 
 install -d /usr/local/lib/usb-loom
 install -m 0755 "$ROOT/hub/hid.py" "$ROOT/hub/server.py" "$ROOT/hub/audio.py" "$ROOT/hub/trackpad.py" "$ROOT/hub/webcam.py" "$ROOT/hub/v4l2_capture.py" "$ROOT/hub/storage.py" "$ROOT/hub/storage_unmount.py" /usr/local/lib/usb-loom/
+install -m 0644 "$ROOT/hub/bluetooth_control.py" "$ROOT/hub/bluetooth_bluez.py" /usr/local/lib/usb-loom/
+# MINI operations remain opt-in and explicit; installing modules performs no USB I/O.
+install -m 0644 "$ROOT/hub/minikey.py" "$ROOT/hub/minikey_backend.py" "$ROOT/hub/minikey_control.py" /usr/local/lib/usb-loom/
+install -m 0644 "$ROOT/proto/minikey.py" /usr/local/lib/usb-loom/minikey_protocol.py
+install -m 0644 "$ROOT/proto/minikey_media.py" /usr/local/lib/usb-loom/minikey_media.py
 install -m 0644 "$ROOT/proto/sb10.py" /usr/local/lib/usb-loom/sb10.py
 install -m 0644 "$ROOT/proto/au10.py" /usr/local/lib/usb-loom/au10.py
 install -m 0644 "$ROOT/proto/tp10.py" /usr/local/lib/usb-loom/tp10.py
@@ -72,6 +85,8 @@ cat > /etc/usb-loom.env <<EOF
 USB_LOOM_TOKEN=$TOKEN
 USB_LOOM_CONTROL_PORT=$CONTROL
 USB_LOOM_BIND=0.0.0.0
+USB_LOOM_BLUETOOTH_ENABLED=$BLUETOOTH
+USB_LOOM_MINIKEY_ENABLED=$MINIKEY
 EOF
 chmod 0640 /etc/usb-loom.env
 

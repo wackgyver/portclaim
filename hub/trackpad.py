@@ -36,13 +36,15 @@ from hid import (  # noqa: E402
 )
 
 MAGIC_VID = 0x05AC
+MAGIC_BT_VID = 0x004C  # Apple Bluetooth SIG company ID (BlueZ PnP source=Bluetooth).
 MAGIC_PID = 0x0265
 ADAPTER = "magictrackpad"
 
 
 def matches(dev: EvdevDevice) -> bool:
     return (
-        dev.id.vendor == MAGIC_VID
+        (dev.id.vendor == MAGIC_VID
+         or (dev.id.bustype == 5 and dev.id.vendor == MAGIC_BT_VID))
         and dev.id.product == MAGIC_PID
         and ABS_MT_SLOT in dev.abs
         and ABS_MT_POSITION_X in dev.abs

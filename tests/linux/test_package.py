@@ -23,7 +23,11 @@ class PackageTests(unittest.TestCase):
                 for expected in ('client/linux/camera.py', 'client/common/camera.py', 'client/webcam_sink.py',
                                  'proto/mjpeg.py', 'docs/webcam.md', 'deploy/linux/packages-camera.arch.txt',
                                  'client/storage_ui.py', 'client/common/storage.py',
-                                 'proto/storage_wire.py', 'docs/storage.md'):
+                                 'proto/storage_wire.py', 'docs/storage.md',
+                                 'client/minikey_ui.py', 'client/common/minikey.py',
+                                 'client/common/minikey_receiver.py', 'client/linux/minikey.py',
+                                 'proto/minikey.py', 'proto/minikey_media.py', 'docs/minikey.md',
+                                 'client/bluetooth_ui.py', 'client/common/bluetooth.py', 'docs/bluetooth.md'):
                     self.assertIn('portclaim-linux/' + expected, names)
                 self.assertFalse(any('/windows/' in n or n.endswith('.dll') or '/test_' in n for n in names))
                 self.assertFalse(any('/hub/' in n or n.endswith('/storage-unmount-command') for n in names),
@@ -47,3 +51,4 @@ class PackageTests(unittest.TestCase):
             self.assertFalse(result['windows_backend_imported'])
             self.assertFalse(result['driver_imported'])
             self.assertEqual(result['camera_backend'], 'client.linux.camera')
+            self.assertEqual(result['media_backend'], 'client.linux.minikey')

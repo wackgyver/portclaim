@@ -39,7 +39,9 @@ jobs:
       - name: Camera ABI and synthetic decoder prerequisites (no camera/module setup)
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc linux-libc-dev ffmpeg
+          sudo apt-get install -y gcc linux-libc-dev ffmpeg dbus
+      - name: Optional hub Bluetooth transport (private fake bus tests only)
+        run: python -m pip install -r deploy/requirements-bluetooth.txt
       - run: python tools/check_camera_abi.py
       - run: python -m unittest discover -s tests/linux -t . -v
       - run: python -m unittest discover -s tests/hub -t . -v

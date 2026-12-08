@@ -19,6 +19,39 @@ geometry come from the physical device. This preserves libinput's existing Apple
 quirks without a new system-wide udev rule. It exposes five virtual slots (the
 wire limit), mapped by tracking ID rather than the physical slot number. The hub
 still opens both USB interfaces before grabbing either one. Bluetooth needs one.
+The hub accepts USB vendor `05ac` and, on the Bluetooth bus only, Apple's
+Bluetooth SIG company ID `004c` for product `0265`. BlueZ may expose the latter
+when the device's PnP vendor-ID source is Bluetooth. Both paths must expose the
+expected multitouch axes; a matching name alone is not enough.
+
+## Bluetooth hub setup
+
+Pair the trackpad to the **hub**, not the receiver. Use a Bluetooth 4.0+ adapter;
+Linux `hid-magicmouse` and BlueZ perform capture/connection as they do for a local
+trackpad. No Apple driver or Bluetooth dongle is needed on the receiver.
+
+Disconnect the trackpad's USB cable and power-cycle it before discovery. Identify
+its address and Apple product `0265`, then temporarily enable pairing, pair that
+specific device, mark it trusted, and connect it. Disable pairing and discovery
+when finished. Retain bonded-only HID (`ClassicBondedOnly=true`); do not enable
+unrestricted Just Works repairing. Direct BlueZ pairing works without USB OOB
+feature-report writes. Verify **Bonded**, **Trusted**, and **Connected**, not only
+a transient “Pairing successful” message. Saved trust/bond state survives a BlueZ
+restart, but a deliberate daemon disconnect can need an explicit connect again;
+check wake/power-cycle reconnection separately.
+
+Some Barrot adapters (`33fa:0010`, also `33fa:0012`) fail controller initialization
+with `Opcode 0x1005 failed: -110`. Linux commit
+[`7722d6fb54e4`](https://github.com/torvalds/linux/commit/7722d6fb54e428a8f657fccf422095a8d7e2d72c)
+handles their extra HCI response byte. Check the actual distribution kernel for
+the fix rather than changing pairing security or assuming that a USB reset will
+help. The fixed driver can log `Unexpected continuation: 1 bytes` while
+successfully initializing the controller.
+
+The hub's authenticated descriptor should report Bluetooth bus `5`; verify the
+single MT node is captured and that TP10 contacts reach the receiver with the
+USB cable disconnected. A connected Bluetooth device or idle UDP heartbeats
+alone do not prove physical pointer/scroll behavior.
 
 ## Compatibility and protocol
 

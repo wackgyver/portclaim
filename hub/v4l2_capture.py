@@ -67,12 +67,15 @@ def ioctl(fd, number, value, direction=3):
     return value
 
 
-def strip_mjpeg_alignment_padding(data):
-    """Remove only the 1–7 zero bytes used to align some UVC buffers to 8 bytes.
+def strip_mjpeg_alignment_padding(data, *, usb_id=None):
+    """Remove bounded UVC padding, never arbitrary trailers or embedded EOIs.
 
-    The strict JPEG validator still runs afterwards, before network forwarding.
-    Never search for an embedded EOI or discard arbitrary/trailing nonzero data.
+    Streaming Webcams 32e6:9221 pads odd-length JPEGs with one zero byte to
+    align to two bytes. Other cameras retain the existing eight-byte rule.
+    Full JPEG validation still runs afterwards, before network forwarding.
     """
+    if usb_id == ("32E6", "9221") and len(data) % 2 == 0 and data.endswith(b"\xff\xd9\0"):
+        return data[:-1]
     if len(data) % 8 == 0 and not data.endswith(b"\xff\xd9"):
         for padding in range(1, 8):
             if data.endswith(b"\xff\xd9" + b"\0" * padding):
@@ -89,6 +92,7 @@ class Capture:
         self.streaming = False
         try:
             source.verify()
+            self.usb_id = (source.vid, source.pid)
             self.fd = os.open(source.path, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW)
             st = os.fstat(self.fd)
             if not stat.S_ISCHR(st.st_mode) or os.major(st.st_rdev) != 81:
@@ -140,7 +144,8 @@ class Capture:
                 if buf.bytesused > len(self.buffers[buf.index]):
                     raise OSError("camera payload exceeds its buffer")
                 if buf.bytesused and not buf.flags & 0x40:
-                    newest = strip_mjpeg_alignment_padding(self.buffers[buf.index][:buf.bytesused])
+                    newest = strip_mjpeg_alignment_padding(
+                        self.buffers[buf.index][:buf.bytesused], usb_id=self.usb_id)
             finally:
                 ioctl(self.fd, 15, buf)
         return newest

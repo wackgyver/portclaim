@@ -25,6 +25,7 @@ datas = [(str(vendor / "vgamepad.LICENSE"), "licenses")]
 hidden = [
     "client.windows.audio", "client.windows.wasapi_out", "client.windows.input",
     "client.windows.gamepad", "client.windows.desktop", "client.windows.sidecar",
+    "client.windows.minikey", "client.common.minikey_receiver", "client.minikey_ui", "proto.minikey_media",
     "client.common.legacy_receiver", "client.common.legacy_gestures",
     "vgamepad", "vgamepad.win.virtual_gamepad", "vgamepad.win.vigem_client", "vgamepad.win.vigem_commons",
 ]

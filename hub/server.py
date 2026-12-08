@@ -26,6 +26,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import audio as audio_hub  # noqa: E402
+import bluetooth_control as bluetooth_hub  # noqa: E402
+import minikey as minikey_hub  # noqa: E402
+import minikey_control  # noqa: E402
 import trackpad as trackpad_hub  # noqa: E402
 import webcam as webcam_hub  # noqa: E402
 from hid import (  # noqa: E402
@@ -114,6 +117,8 @@ class Registry:
 
 
 REG = Registry()
+BLUETOOTH = bluetooth_hub.BluetoothService(enabled=os.environ.get("USB_LOOM_BLUETOOTH_ENABLED") == "1")
+MINIKEY = minikey_control.Service(enabled=os.environ.get("USB_LOOM_MINIKEY_ENABLED") == "1")
 
 
 def inventory() -> list[dict]:
@@ -140,6 +145,16 @@ def inventory() -> list[dict]:
             }
         )
         dev.close()
+    try:
+        minis = minikey_hub.snapshot()['devices']
+    except (OSError, ValueError):
+        minis = []
+        rows.append({'kind':'media', 'name':'MINI inventory unavailable', 'adapters':[], 'available':False})
+    for mini in minis:
+        rows.append({'kind':'media', 'name':mini['product'] or 'MINI keyboard',
+                     'vid':'1189', 'pid':'8890', 'connection_id':mini['connection_id'],
+                     'adapters':['minikey'] if MINIKEY.enabled else [],
+                     'requires_explicit_mapper':True})
     rows.extend(audio_hub.inventory())
     for row in webcam_hub.inventory():
         row["camera_enabled"] = REG.camera.enabled
@@ -151,9 +166,9 @@ def inventory() -> list[dict]:
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
-        if getattr(self, "path", "").startswith("/v1/devices/webcam"):
-            # Never log camera URLs, headers, lease credentials or image bytes.
-            sys.stderr.write("hub: webcam request completed\n")
+        if getattr(self, "path", "").startswith(("/v1/devices/webcam", "/v1/bluetooth", "/v1/minikey")):
+            # Never log sensitive URLs, session/lease headers or private payloads.
+            sys.stderr.write("hub: private control request completed\n")
         else:
             sys.stderr.write("hub: " + (fmt % args) + "\n")
 
@@ -177,7 +192,20 @@ class Handler(BaseHTTPRequestHandler):
         if length == 0:
             return {}
         self.connection.settimeout(3)
-        body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        raw = self.rfile.read(length)
+        if self.path.startswith('/v1/minikey/'):
+            if len(raw) != length:
+                raise ValueError('Truncated mini-keyboard request')
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError('Duplicate mini-keyboard JSON field')
+                    result[key] = value
+                return result
+            body = json.loads(raw.decode('utf-8') or '{}', object_pairs_hook=unique)
+        else:
+            body = json.loads(raw.decode('utf-8') or '{}')
         if not isinstance(body, dict):
             raise ValueError("control request must be an object")
         return body
@@ -190,6 +218,24 @@ class Handler(BaseHTTPRequestHandler):
             if self.path != path:
                 return self._json(400, {"error": "camera credentials belong in headers, not URLs"})
             return self._camera_stream()
+        if path == "/v1/bluetooth":
+            try:
+                if self.path != path:
+                    raise bluetooth_hub.BluetoothError("Bluetooth parameters belong in headers/body, not URLs", 400)
+                return self._json(200, BLUETOOTH.snapshot(self.headers.get(bluetooth_hub.SESSION_HEADER, "")))
+            except bluetooth_hub.BluetoothError as exc:
+                return self._json(exc.status, {"error": str(exc)})
+        if path == "/v1/minikey/stream":
+            if self.path != path:
+                return self._json(400, {"error": "media credentials belong in headers, not URLs"})
+            return self._minikey_stream()
+        if path == "/v1/minikey":
+            if self.path != path:
+                return self._json(400, {"error": "mini-keyboard inspection takes no parameters"})
+            try:
+                return self._json(200, MINIKEY.snapshot())
+            except (OSError, ValueError):
+                return self._json(503, {"error": "mini-keyboard inventory unavailable"})
         if path == "/v1/health":
             return self._json(200, {"ok": True, "role": "hub"})
         if path == "/v1/devices/magictrackpad/descriptor":
@@ -205,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _camera_stream(self) -> None:
         started = False
+        dropped_frames = 0
         self.close_connection = True
         self.connection.settimeout(1)
         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
@@ -217,7 +264,16 @@ class Handler(BaseHTTPRequestHandler):
                     frame = capture.read()
                     if frame is None:
                         continue
-                    webcam_hub.mjpeg.validate_jpeg(frame, lease.mode)
+                    try:
+                        webcam_hub.mjpeg.validate_jpeg(frame, lease.mode)
+                    except ValueError:
+                        # A malformed hardware frame is a drop, not a disconnect.
+                        # Never send it, refresh the lease, or relax wire validation.
+                        # Persistent bad capture still hits the existing deadlines.
+                        dropped_frames += 1
+                        if dropped_frames == 1:
+                            sys.stderr.write("hub: camera dropping invalid MJPEG frames (payloads withheld)\n")
+                        continue
                     if not camera.alive(lease):
                         break
                     if not started:
@@ -241,6 +297,59 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(getattr(exc, "status", 503), {"error": "camera unavailable: " + str(exc)})
                 except OSError:
                     pass  # Disconnected requester; context manager already closed capture.
+        finally:
+            if dropped_frames:
+                sys.stderr.write(f"hub: camera stream discarded {dropped_frames} invalid MJPEG frames\n")
+
+    def _minikey_stream(self) -> None:
+        from collections import deque
+        wire = minikey_control.wire
+        started = False
+        self.close_connection = True
+        self.connection.settimeout(1)
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        try:
+            with MINIKEY.stream(self.headers.get(wire.SESSION_HEADER, ''), self.client_address[0],
+                                self.headers.get(wire.LEASE_HEADER, '')) as (lease, capture):
+                self.send_response(200)
+                self.send_header('Content-Type', wire.CONTENT_TYPE)
+                self.send_header('Cache-Control', 'no-store, private')
+                self.send_header('Connection', 'close')
+                self.send_header('X-Accel-Buffering', 'no')
+                self.end_headers()
+                started = True
+                sequence = 1
+                self.wfile.write(wire.encode(sequence, int(time.monotonic()*1000)))
+                MINIKEY.touch(lease)
+                deadline = time.monotonic()+3600
+                last_frame = time.monotonic()
+                recent = deque()
+                while MINIKEY.alive(lease) and time.monotonic()<deadline:
+                    actions = capture.read(.25)
+                    if not actions and time.monotonic()-last_frame < .25:
+                        continue
+                    for action, captured_at in actions or [(None, None)]:
+                        if not MINIKEY.alive(lease):
+                            break
+                        now = time.monotonic()
+                        if action is not None:
+                            if not -.1 <= now-captured_at <= .5:
+                                raise ValueError('Stale media batch; refusing catch-up')
+                            while recent and now-recent[0]>1:
+                                recent.popleft()
+                            if len(recent)>=40:
+                                raise ValueError('Media rate limit')
+                            recent.append(now)
+                        sequence += 1
+                        self.wfile.write(wire.encode(sequence,int(now*1000),action))
+                        last_frame = now
+                        MINIKEY.touch(lease)
+        except (OSError, ValueError):
+            if not started:
+                try:
+                    self._json(503, {'error':'Mini-keyboard stream unavailable; inspect target/lease/permissions'})
+                except OSError:
+                    pass
 
     def do_POST(self) -> None:
         if not self._auth():
@@ -248,6 +357,25 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         try:
             body = self._read_body()
+            if path.startswith('/v1/minikey/'):
+                if self.path != path:
+                    return self._json(400, {'error':'Mini-keyboard parameters belong in headers/body'})
+                session = self.headers.get(minikey_control.wire.SESSION_HEADER, '')
+                peer = self.client_address[0]
+                action = path.rsplit('/',1)[-1]
+                if path != '/v1/minikey/'+action:
+                    return self._json(404, {'error':'Unknown mini-keyboard operation'})
+                if action in ('prepare','apply','claim'):
+                    return self._json(200, getattr(MINIKEY,action)(session,peer,body))
+                if action == 'cancel' and not body:
+                    return self._json(200, MINIKEY.cancel(session,peer))
+                if action == 'release' and not body:
+                    return self._json(200, MINIKEY.release(session,peer,self.headers.get(minikey_control.wire.LEASE_HEADER,'')))
+                return self._json(404, {'error':'Unknown mini-keyboard operation'})
+            if path == "/v1/bluetooth/actions":
+                if self.path != path:
+                    raise bluetooth_hub.BluetoothError("Bluetooth parameters belong in headers/body, not URLs", 400)
+                return self._json(200, BLUETOOTH.action(self.headers.get(bluetooth_hub.SESSION_HEADER, ""), body))
             if path == "/v1/clients":
                 return self._json(200, REG.register(body))
             if path.startswith("/v1/devices/") and path.endswith("/claim"):
@@ -258,9 +386,11 @@ class Handler(BaseHTTPRequestHandler):
                 REG.release(adapter, lease=self.headers.get(webcam_hub.mjpeg.LEASE_HEADER, ""),
                             peer=self.client_address[0])
                 return self._json(200, {"released": adapter})
-        except webcam_hub.CameraError as exc:
+        except (webcam_hub.CameraError, bluetooth_hub.BluetoothError, minikey_control.MiniKeyControlError) as exc:
             return self._json(exc.status, {"error": str(exc)})
-        except (ValueError, json.JSONDecodeError, KeyError, IndexError) as exc:
+        except OSError:
+            return self._json(503, {"error": "Device operation unavailable; inspect target and permissions"})
+        except (ValueError, json.JSONDecodeError, KeyError, IndexError, RecursionError) as exc:
             return self._json(400, {"error": str(exc)})
         return self._json(404, {"error": "not found"})
 

@@ -37,6 +37,16 @@ buffer to eight bytes. A bounded live sample observed every padding length from
 nonzero/long trailers, concatenated images and padding received over the network
 remain rejected. Hardware framing normalization is not a relaxed wire contract.
 
+Streaming Webcams `32e6:9221` uses a different observed pattern: an odd-length
+JPEG may have exactly one zero byte after EOI, making the V4L2 buffer even-length
+but not necessarily eight-byte-aligned. Only this verified USB model gets the
+additional two-byte alignment rule, and only at the physical capture boundary.
+Nonzero or multiple trailing bytes, and odd-length padded buffers, are not
+accepted by that rule; existing eight-byte normalization and full JPEG validation
+are unchanged. Network frames
+with any trailing padding remain invalid. Model identity scopes compatibility,
+not trust: malformed, concatenated, wrong-resolution and oversized JPEGs still fail.
+
 ## Safety and ownership
 
 - Hub support defaults **disabled**. The operator must set
@@ -71,8 +81,14 @@ remain rejected. Hardware framing normalization is not a relaxed wire contract.
 - Hub capture has a bounded buffer ring and forwards the latest available frame.
   Frames are at most 4 MiB. Network writes, per-frame reads and decoder writes
   have deadlines; slow consumers terminate rather than grow an application
-  queue. A frame carries a strictly increasing stream sequence. These bounds
-  are not an end-to-end latency guarantee.
+  queue. Individual captured frames that fail JPEG validation are discarded
+  before network forwarding, rather than terminating an otherwise healthy
+  stream. Discarded frames do not refresh the lease; persistent invalid capture
+  still hits the existing receiver/lease deadlines. Capture/device errors and
+  socket write failures still terminate the stream, with no reopen or reclaim.
+  Only a first-drop warning and final drop count are logged, never image bytes
+  or credentials. A frame carries a strictly increasing stream sequence. These
+  bounds are not an end-to-end latency guarantee.
 - Lease secrets occur only in the claim response and request headers—not
   `/v1/routes`, inventory, URLs, FFmpeg arguments/environment or logs. Stream
   responses are `no-store`. The client never follows redirects.
@@ -258,7 +274,7 @@ ports and bytes are untouched.
 | `tools/check_camera_abi.py` | offline struct/offset/ioctl proof against Linux headers |
 
 ```sh
-python -m unittest tests.common.test_camera tests.hub.test_webcam tests.hub.test_audio_pin tests.linux.test_camera -v
+python -m unittest tests.common.test_camera tests.hub.test_webcam tests.hub.test_camera_padding tests.hub.test_camera_stream_recovery tests.hub.test_audio_pin tests.linux.test_camera -v
 python tools/check_camera_abi.py
 python -m unittest discover -s tests -t .
 ```

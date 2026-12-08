@@ -68,8 +68,10 @@ if [ -f /etc/kernel/cmdline ]; then
   fi
 fi
 
-# Magic Trackpad 2 wireless needs a BT 4.0+ dongle (LMP 0x6+) and USB OOB
-# HID reports 0x34/0x35. Do not enable bluetoothd on the BCM2045B.
+# Magic Trackpad 2 wireless needs a BT 4.0+ dongle (LMP 0x6+).
+# Pair and trust through BlueZ; USB OOB reports are not required.
+# Barrot 33fa:0010 needs the kernel HCI framing fix; see docs/native-touchpad.md.
+# The old BCM2045B is not a suitable controller.
 
 echo "usb-loom dock USB: Ultrabase powered, autosuspend off"
 lsusb | grep -E "17ef:1005|05ac:0265|044f:0406|31b2:0011|045e:02e3" || true

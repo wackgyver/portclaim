@@ -125,12 +125,15 @@ class LeaseTests(unittest.TestCase):
 class FlatDeploymentTests(unittest.TestCase):
     def test_flat_hub_contains_all_camera_dependencies_and_opens_nothing(self):
         root = Path(__file__).resolve().parents[2]
-        modules = ("hid.py", "server.py", "audio.py", "trackpad.py", "webcam.py", "v4l2_capture.py")
+        modules = ("hid.py", "server.py", "audio.py", "trackpad.py", "webcam.py", "v4l2_capture.py",
+                   "bluetooth_control.py", "bluetooth_bluez.py",
+                   "minikey.py", "minikey_backend.py", "minikey_control.py")
         with tempfile.TemporaryDirectory() as directory:
             for name in modules:
                 shutil.copyfile(root / "hub" / name, Path(directory) / name)
             for source in (root / "proto").glob("*.py"):
-                shutil.copyfile(source, Path(directory) / source.name)
+                name = 'minikey_protocol.py' if source.name == 'minikey.py' else source.name
+                shutil.copyfile(source, Path(directory) / name)
             code = '''
 import os, socket, subprocess, ssl, http.server
 def denied(*args, **kwargs): raise AssertionError("flat import performed I/O")
@@ -138,15 +141,21 @@ os.open = socket.socket = subprocess.Popen = denied
 import server
 assert not server.REG.camera.enabled
 assert server.REG.camera.route() is None
+assert server.BLUETOOTH._loop is None
+assert 'bluetooth_bluez' not in __import__('sys').modules
 assert 'webcam' in server.CLAIMABLE
+assert not server.MINIKEY.enabled
+assert server.MINIKEY.pending is None and server.MINIKEY.lease is None
 '''
             result = subprocess.run([sys.executable, "-c", code], cwd=directory,
                                     env={**os.environ, "PYTHONPATH": "", "PYTHONNOUSERSITE": "1",
-                                         "PYTHONDONTWRITEBYTECODE": "1", "USB_LOOM_CAMERA_ENABLED": "0"},
+                                         "PYTHONDONTWRITEBYTECODE": "1", "USB_LOOM_CAMERA_ENABLED": "0",
+                                         "USB_LOOM_MINIKEY_ENABLED": "0"},
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         installer = (root / "deploy/install.sh").read_text()
-        for name in ("webcam.py", "v4l2_capture.py", "mjpeg.py"):
+        for name in ("webcam.py", "v4l2_capture.py", "mjpeg.py", "bluetooth_control.py", "bluetooth_bluez.py",
+                     "minikey.py", "minikey_backend.py", "minikey_control.py", "minikey_protocol.py", "minikey_media.py"):
             self.assertIn(name, installer)
 
 
@@ -210,6 +219,7 @@ class V4L2CaptureTests(unittest.TestCase):
         raw = frame + b"\0" * (-len(frame) % 8)
         capture = v4l2.Capture.__new__(v4l2.Capture)
         capture.fd, capture.buffers = 123, [raw]
+        capture.usb_id = ("0C45", "6366")
         def dq(fd, number, value, direction=3):
             if number == 17:value.index = 0; value.bytesused = len(raw)
             return value

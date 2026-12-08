@@ -11,6 +11,44 @@ import hid
 import trackpad
 
 
+class TrackpadIdentityTests(unittest.TestCase):
+    def device(self, vendor=0x05AC, product=0x0265, bustype=3):
+        return SimpleNamespace(
+            id=SimpleNamespace(vendor=vendor, product=product, bustype=bustype),
+            abs={hid.ABS_MT_SLOT: None, hid.ABS_MT_POSITION_X: None},
+        )
+
+    def test_usb_and_bluetooth_apple_identities(self):
+        for vendor, bus in ((0x05AC, 3), (0x05AC, 5), (0x004C, 5)):
+            with self.subTest(vendor=vendor, bus=bus):
+                self.assertTrue(trackpad.matches(self.device(vendor=vendor, bustype=bus)))
+
+    def test_bluetooth_company_id_does_not_match_usb_or_other_buses(self):
+        for bus in (3, 6):
+            with self.subTest(bus=bus):
+                self.assertFalse(trackpad.matches(self.device(vendor=0x004C, bustype=bus)))
+
+    def test_wrong_vendor_or_product_is_not_a_trackpad(self):
+        for vendor, product, bus in ((0x1234, 0x0265, 5), (0x004C, 0x0266, 5),
+                                     (0x05AC, 0x0266, 3)):
+            with self.subTest(vendor=vendor, product=product, bus=bus):
+                self.assertFalse(trackpad.matches(self.device(vendor, product, bus)))
+
+    def test_matching_identity_still_requires_multitouch_axes(self):
+        for code in (hid.ABS_MT_SLOT, hid.ABS_MT_POSITION_X):
+            with self.subTest(code=code):
+                dev = self.device(vendor=0x004C, bustype=5)
+                del dev.abs[code]
+                self.assertFalse(trackpad.matches(dev))
+
+    def test_single_bluetooth_interface_is_ready_without_sibling_wait(self):
+        dev = self.device(vendor=0x004C, bustype=5)
+        with patch.object(trackpad, 'open_trackpads', return_value=[dev]), \
+                patch.object(trackpad.time, 'sleep') as sleep:
+            self.assertEqual(trackpad.wait_for_trackpads(), [dev])
+        sleep.assert_not_called()
+
+
 class CaptureTests(unittest.TestCase):
     def reader(self):
         d = hid.EvdevDevice.__new__(hid.EvdevDevice)

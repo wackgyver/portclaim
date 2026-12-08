@@ -58,6 +58,14 @@ def camera_backend():
     return camera
 
 
+def media_backend():
+    if name() == "windows":
+        from client.windows import minikey
+    else:
+        from client.linux import minikey
+    return minikey
+
+
 def diagnostics():
     """Driver-free packaging smoke: import only the selected adapters."""
     return {
@@ -65,6 +73,7 @@ def diagnostics():
         "audio_backend": audio_backend().__name__, "input_backend": input_backend().__name__,
         "gamepad_backend": gamepad_backend().__name__, "desktop_backend": desktop_backend().__name__,
         "camera_backend": camera_backend().__name__ if name() == "linux" else None,
+        "media_backend": media_backend().__name__,
         "driver_imported": "vgamepad" in sys.modules,
         "linux_backend_imported": any(n.startswith("client.linux.") for n in sys.modules),
         "windows_backend_imported": any(n.startswith("client.windows.") for n in sys.modules),

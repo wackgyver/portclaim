@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from client import claim, mic_sink, trackpad_sink, xbox_sink, platforms
 from client.common import trackpad_config
@@ -45,6 +45,8 @@ class ReceiverApp(LegacyControlsMixin):
         self.desktop = None
         self.camera = None  # Created only by an explicit camera Start action.
         self.storage_window = None  # No storage connection/mount on receiver startup.
+        self.bluetooth_window = None  # Explicit hub control window; never startup scanning/pairing.
+        self.minikey_window = None  # Explicit mapper/media claim; no startup operation.
         platforms.desktop_backend().prepare_app()
         self.root = tk.Tk()
         self.root.title("PortClaim")
@@ -81,6 +83,32 @@ class ReceiverApp(LegacyControlsMixin):
         else:
             self.storage_window = StorageWindow(self.root)
 
+    def _open_bluetooth(self) -> None:
+        from client.bluetooth_ui import BluetoothWindow
+        hub = self.hub_var.get().strip()
+        current = getattr(self, "bluetooth_window", None)
+        if current is not None and current.window.winfo_exists():
+            if hub != self._bluetooth_hub:
+                messagebox.showwarning("Bluetooth hub changed", "Close the current Bluetooth window before opening a different hub.", parent=self.root)
+            current.window.deiconify()
+            current.window.lift()
+        else:
+            self.bluetooth_window = BluetoothWindow(self.root, hub)
+            self._bluetooth_hub = hub
+
+    def _open_minikey(self) -> None:
+        from client.minikey_ui import MiniKeyWindow
+        hub = self.hub_var.get().strip()
+        current = getattr(self, "minikey_window", None)
+        if current is not None and current.window.winfo_exists():
+            if hub != self._minikey_hub:
+                messagebox.showwarning("Mini-keyboard hub changed", "Close the current mapper before opening a different hub.", parent=self.root)
+            current.window.deiconify()
+            current.window.lift()
+        else:
+            self.minikey_window = MiniKeyWindow(self.root, hub)
+            self._minikey_hub = hub
+
     def _build_style(self) -> None:
         style = ttk.Style(self.root)
         try:
@@ -105,6 +133,7 @@ class ReceiverApp(LegacyControlsMixin):
         top = ttk.Frame(self.root)
         top.pack(fill="x", **pad)
         ttk.Button(top, text="Storage (read-only)", command=self._open_storage).pack(side="right", padx=8)
+        ttk.Button(top, text="Hub Bluetooth", command=self._open_bluetooth).pack(side="right", padx=8)
         if sys.platform == "linux":
             ttk.Button(top, text="Hide to tray", command=self._hide_window).pack(side="right")
             # Local stop must remain reachable even when hub inventory is offline.
@@ -139,6 +168,7 @@ class ReceiverApp(LegacyControlsMixin):
         self.device_combo.bind("<<ComboboxSelected>>", lambda _e: self._show_pane())
         self.claim_btn = ttk.Button(map_row, text="Claim", command=self._claim_selected)
         self.claim_btn.pack(side="left", padx=8)
+        ttk.Button(map_row, text="Mini keyboard mapper…", command=self._open_minikey).pack(side="right", padx=4)
 
         self.pane_host = ttk.Frame(self.root)
         self.pane_host.pack(fill="both", expand=True, padx=16, pady=8)
@@ -556,10 +586,26 @@ class ReceiverApp(LegacyControlsMixin):
         self.root.after(2000, self._tick)
 
     def run(self) -> int:
+        media_clean = True
         try:
             self.root.mainloop()
         finally:
             try:
+                if getattr(self, "minikey_window", None) is not None:
+                    try:
+                        self.minikey_window.close()
+                    except Exception as exc:
+                        # A new optional editor must never skip existing stream/storage cleanup.
+                        print(f"Mini-keyboard cleanup failed: {type(exc).__name__}", file=sys.stderr)
+                try:
+                    from client.common.minikey_receiver import shutdown_all
+                    media_clean = shutdown_all()
+                except Exception:
+                    media_clean = False
+                if not media_clean:
+                    print("Mini-keyboard local input cleanup incomplete; do not assume keys are released.", file=sys.stderr)
+                if getattr(self, "bluetooth_window", None) is not None:
+                    self.bluetooth_window.close()
                 if getattr(self, "storage_window", None) is not None:
                     self.storage_window.close()
                     # Mainloop has ended: give cancellation a bounded cleanup
@@ -577,7 +623,7 @@ class ReceiverApp(LegacyControlsMixin):
                 finally:
                     if self.desktop is not None:
                         self.desktop.close()
-        return 0
+        return 0 if media_clean else 1
 
 
 def main(hub: str | None = None, dest_host: str | None = None,
