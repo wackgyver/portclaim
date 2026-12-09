@@ -159,8 +159,9 @@ class MiniKeyUITests(unittest.TestCase):
         with patch.object(ui.messagebox, 'askyesno', return_value=False):
             self.app._apply()
         self.factory.return_value.apply.assert_not_called()
-        with patch.object(ui.messagebox, 'askyesno', return_value=True):
+        with patch.object(ui.messagebox, 'askyesno', return_value=True) as confirm:
             self.app._apply(); self.finish()
+        self.assertIn('NO configuration backup or verified rollback', confirm.call_args.args[1])
         self.factory.return_value.apply.assert_called_once_with('b'*64, 'c'*64, accept_no_backup=True)
         self.app._apply()
         self.assertEqual(self.factory.return_value.apply.call_count, 1)
@@ -206,6 +207,119 @@ class MiniKeyUITests(unittest.TestCase):
             self.app.close(); target()
         self.factory.return_value.prepare.assert_not_called()
 
+    def test_embedded_editor_constructor_and_close_are_local_only(self):
+        app = ui.MiniKeyEditor(None, 'http://hub.test:27180')
+        try:
+            self.assertEqual(app.target.get(), '')
+            app._preview()
+            self.factory.assert_not_called()
+            self.load.assert_not_called()
+            self.save.assert_not_called()
+            media = app._media = Mock()
+            app.close()
+            media.stop.assert_called_once()
+            self.assertTrue(app.window.destroyed)
+        finally:
+            app.close()
+
+    def test_hub_change_revokes_proposal_and_blocks_direct_calls_but_not_stop(self):
+        self.arm(); self.app._prepare(); self.finish()
+        client = self.factory.return_value
+        client.reset_mock()
+        self.app.set_receiver_hub('http://other.test')
+        self.assertEqual(self.app._hub, 'http://hub.test:27180')
+        self.assertIsNone(self.app._prepared)
+        self.assertEqual(self.app.target.get(), '')
+        self.assertIn('Close/reopen', self.app.origin_status.get())
+        self.app._inspect(); self.app._prepare(); self.app._apply(); self.app._start_media()
+        self.assertEqual(client.mock_calls, [])
+        media = self.app._media = Mock()
+        self.app._stop_media()
+        media.stop.assert_called_once()
+        self.app._preview()
+        self.assertIn('OFFLINE CANDIDATE', self.app.output.text)
+        self.app.set_receiver_hub('http://hub.test:27180')
+        self.assertTrue(self.app._hub_changed)  # No temporary-change loophole.
+
+    def test_hub_change_during_confirmation_cannot_apply(self):
+        self.arm(); self.app._prepare(); self.finish()
+        def changed(*args, **kwargs):
+            self.app.set_receiver_hub('http://other.test')
+            return True
+        with patch.object(ui.messagebox, 'askyesno', side_effect=changed):
+            self.app._apply()
+        self.factory.return_value.apply.assert_not_called()
+
+    def test_late_inspect_result_cannot_restore_changed_hub_targets(self):
+        self.arm()
+        response = {**snapshot(), 'devices': list(self.app._devices.values())}
+        revision = self.app._revision
+        self.app.set_receiver_hub('http://other.test')
+        self.app._events.put(('inspect', revision, time.monotonic(), response, None))
+        self.poll()
+        self.assertEqual(self.app._devices, {})
+        self.assertEqual(self.app.target.get(), '')
+        self.assertEqual(self.app.inspect_btn.options['state'], 'disabled')
+
+    def test_inventory_loss_revokes_live_controls_without_stopping_media(self):
+        self.arm(); self.app._prepare(); self.finish()
+        media = self.app._media = Mock()
+        self.app.set_inventory_available(False)
+        self.assertIsNone(self.app._prepared)
+        self.assertEqual(self.app._capabilities, {})
+        self.assertEqual(self.app.target.get(), '')
+        self.assertEqual(self.app.stop_btn.options['state'], 'normal')
+        media.stop.assert_not_called()
+        self.app.set_inventory_available(True)
+        self.assertEqual(self.app.prepare_btn.options['state'], 'disabled')
+        self.assertEqual(self.app.start_btn.options['state'], 'disabled')
+
+    def test_disabled_hub_can_still_be_inspected_without_enabling_operations(self):
+        self.arm()
+        devices = list(self.app._devices.values())
+        self.app.set_inventory_available(False)
+        self.factory.return_value.snapshot.return_value = {
+            **snapshot(), 'schema': 2, 'devices': devices, 'apply_available': False,
+            'forwarding_available': False, 'busy': False, 'last_apply': None}
+        self.app._inspect(); self.finish()
+        self.assertIn('6-1', self.app._devices)
+        self.assertIn('operations disabled', self.app.inventory.get())
+        self.app.target.set('6-1'); self.app._controls()
+        self.assertEqual(self.app.prepare_btn.options['state'], 'disabled')
+        self.assertEqual(self.app.start_btn.options['state'], 'disabled')
+        self.app.set_inventory_available(True)
+        self.assertEqual(self.app.target.get(), '')
+        self.assertEqual(self.app._devices, {})
+        self.assertEqual(self.app.prepare_btn.options['state'], 'disabled')
+
+    def test_inventory_loss_during_confirmation_cannot_apply(self):
+        self.arm(); self.app._prepare(); self.finish()
+        def revoked(*args, **kwargs):
+            self.app.set_inventory_available(False)
+            return True
+        with patch.object(ui.messagebox, 'askyesno', side_effect=revoked):
+            self.app._apply()
+        self.factory.return_value.apply.assert_not_called()
+        self.assertIsNone(self.app._prepared)
+
+    def test_late_prepare_after_hub_change_cannot_restore_proposal(self):
+        proposal = self.arm()
+        revision = self.app._revision
+        self.app.set_receiver_hub('http://other.test')
+        self.app._events.put(('prepare', revision, time.monotonic(), proposal, None))
+        self.poll()
+        self.assertIsNone(self.app._prepared)
+        self.assertEqual(self.app.apply_btn.options['state'], 'disabled')
+
+    def test_failed_inspect_clears_previous_targets_and_capabilities(self):
+        self.arm()
+        self.factory.return_value.snapshot.side_effect = MiniKeyError('Offline')
+        self.app._inspect(); self.finish()
+        self.assertEqual(self.app._capabilities, {})
+        self.assertEqual(self.app.target.get(), '')
+        self.assertEqual(self.app.prepare_btn.options['state'], 'disabled')
+        self.assertEqual(self.app.start_btn.options['state'], 'disabled')
+
     def test_invalid_hub_is_not_displayed_and_offline_still_works(self):
         app = ui.MiniKeyWindow(None, "http://user:secret@hub")
         try:
@@ -247,7 +361,7 @@ class IntegrationTests(unittest.TestCase):
         from client.ui import SUPPORTED
         self.assertNotIn("minikey", CONNECT)
         self.assertNotIn("minikey", DEFAULT_PORTS)
-        self.assertNotIn("minikey", dict(SUPPORTED))
+        self.assertIn("minikey", dict(SUPPORTED))
 
 
 if __name__ == "__main__":

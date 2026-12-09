@@ -244,7 +244,10 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as exc:
                 return self._json(503, {"error": str(exc)})
         if path == "/v1/devices":
-            return self._json(200, {"devices": inventory(), **REG.snapshot()})
+            # Feature metadata is independent of physical presence and claims.
+            # This does not inspect live reports or authorize a MINI operation.
+            capabilities = {"minikey": {"schema": 2, "enabled": bool(MINIKEY.enabled)}}
+            return self._json(200, {"devices": inventory(), "capabilities": capabilities, **REG.snapshot()})
         if path == "/v1/routes":
             return self._json(200, REG.snapshot())
         return self._json(404, {"error": "not found"})

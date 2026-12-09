@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PortClaim Receiver — claim bar + device mapping.
+"""PortClaim Receiver — claim bar + device controls.
 
 Drivers and capture live on the hub. This window claims a device and injects
 on the local OS. SidestickBridge stays the T.A320 ViGEm map.
@@ -32,7 +32,50 @@ SUPPORTED = (
     ("magictrackpad", "Magic Trackpad"),
     ("mic", "Microphone"),
     ("webcam", "Webcam"),
+    ("minikey", "MINI keyboard"),
 )
+
+
+def device_controls(payload: dict | None) -> tuple[list[str], dict]:
+    """Describe inventory, not compatibility or permission to activate a device."""
+    online = isinstance(payload, dict)
+    payload = payload if online else {}
+    devices = payload.get("devices") or []
+    present = {name for row in devices for name in row.get("adapters") or []}
+    mini_present = any(str(row.get("vid", "")).lower() == "1189" and
+                       str(row.get("pid", "")).lower() == "8890" for row in devices)
+    capabilities = payload.get("capabilities")
+    mini = capabilities.get("minikey") if isinstance(capabilities, dict) else None
+    mini = mini if isinstance(mini, dict) else {}
+    routes = payload.get("routes") or {}
+    labels, meta = [], {}
+    for adapter, title in SUPPORTED:
+        on_hub = (mini_present if adapter == "minikey" else adapter in present) if online else None
+        claimed = adapter in routes if adapter != "minikey" else False
+        if not online:
+            suffix = "unknown — hub offline"
+        elif adapter == "minikey":
+            if type(mini.get("schema")) is not int or mini["schema"] < 2:
+                availability = "hub update required"
+            elif mini.get("enabled") is False:
+                availability = "disabled on hub"
+            elif mini.get("enabled") is True:
+                availability = "inspect to use"
+            else:
+                availability = "hub capability unknown"
+            suffix = ("present" if on_hub else "not on hub") + " — " + availability
+        elif on_hub:
+            suffix = "claimed" if claimed else "not claimed"
+        else:
+            suffix = "claimed — not on hub" if claimed else "not on hub"
+        label = f"{title}  ({suffix})"
+        labels.append(label)
+        meta[label] = {"adapter": adapter, "claimed": claimed, "present": on_hub,
+                       "online": online, "status": suffix,
+                       "available": bool(online and on_hub and type(mini.get("schema")) is int
+                                         and mini["schema"] >= 2 and mini.get("enabled") is True)
+                                    if adapter == "minikey" else bool(online and on_hub)}
+    return labels, meta
 
 class ReceiverApp(LegacyControlsMixin):
     def __init__(self, hub: str, dest_host: str, client_id: str, start_hidden: bool = False) -> None:
@@ -46,7 +89,9 @@ class ReceiverApp(LegacyControlsMixin):
         self.camera = None  # Created only by an explicit camera Start action.
         self.storage_window = None  # No storage connection/mount on receiver startup.
         self.bluetooth_window = None  # Explicit hub control window; never startup scanning/pairing.
-        self.minikey_window = None  # Explicit mapper/media claim; no startup operation.
+        self.minikey_window = None  # Optional standalone host; no startup operation.
+        self.minikey_editor = None  # Embedded editor is built lazily, without I/O.
+        self._minikey_opened = False
         platforms.desktop_backend().prepare_app()
         self.root = tk.Tk()
         self.root.title("PortClaim")
@@ -126,18 +171,31 @@ class ReceiverApp(LegacyControlsMixin):
         style.configure("TCheckbutton", background=PANEL, foreground=FG, font=("Segoe UI", 10))
         style.configure("TRadiobutton", background=PANEL, foreground=FG, font=("Segoe UI", 10))
         style.configure("TCombobox", fieldbackground=ROW, background=ROW, foreground=FG)
+        # Clam's readonly state otherwise overrides the dark field with light
+        # grey while retaining our light text, making every selection unreadable.
+        style.map("TCombobox", fieldbackground=[("disabled", PANEL), ("readonly", ROW)],
+                  foreground=[("disabled", MUTED), ("readonly", FG)],
+                  selectbackground=[("readonly", ACCENT)], selectforeground=[("readonly", FG)])
+        self.root.option_add("*TCombobox*Listbox.background", ROW)
+        self.root.option_add("*TCombobox*Listbox.foreground", FG)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", FG)
         style.configure("Horizontal.TScale", background=PANEL)
 
     def _build(self) -> None:
         pad = {"padx": 16, "pady": 6}
         top = ttk.Frame(self.root)
         top.pack(fill="x", **pad)
-        ttk.Button(top, text="Storage (read-only)", command=self._open_storage).pack(side="right", padx=8)
-        ttk.Button(top, text="Hub Bluetooth", command=self._open_bluetooth).pack(side="right", padx=8)
+        tools = ttk.Frame(self.root)
+        tools.pack(fill="x", padx=16, pady=4)
+        ttk.Button(tools, text="Storage (read-only)", command=self._open_storage).pack(side="left", padx=(0, 8))
+        ttk.Button(tools, text="Hub Bluetooth", command=self._open_bluetooth).pack(side="left", padx=8)
+        self.minikey_quick_stop = ttk.Button(tools, text="Stop MINI media", command=self._stop_minikey_media, state="disabled")
+        self.minikey_quick_stop.pack(side="left", padx=8)
         if sys.platform == "linux":
-            ttk.Button(top, text="Hide to tray", command=self._hide_window).pack(side="right")
+            ttk.Button(tools, text="Hide to tray", command=self._hide_window).pack(side="right")
             # Local stop must remain reachable even when hub inventory is offline.
-            self.camera_quick_stop = ttk.Button(top, text="Stop camera", command=self._stop_camera, state="disabled")
+            self.camera_quick_stop = ttk.Button(tools, text="Stop camera", command=self._stop_camera, state="disabled")
             self.camera_quick_stop.pack(side="right", padx=8)
         ttk.Label(top, text="PortClaim", style="Head.TLabel").pack(anchor="w")
         ttk.Label(
@@ -150,6 +208,7 @@ class ReceiverApp(LegacyControlsMixin):
         bar.pack(fill="x", padx=16, pady=8)
         ttk.Label(bar, text="Hub").grid(row=0, column=0, sticky="w")
         self.hub_var = tk.StringVar(value=self.hub)
+        self.hub_var.trace_add("write", self._minikey_hub_changed)
         ttk.Entry(bar, textvariable=self.hub_var, width=36).grid(row=0, column=1, sticky="ew", padx=8)
         ttk.Label(bar, text="Dest").grid(row=0, column=2, sticky="w")
         self.dest_var = tk.StringVar(value=self.dest_host)
@@ -158,17 +217,16 @@ class ReceiverApp(LegacyControlsMixin):
         self.connect_btn.grid(row=0, column=4, padx=8)
         bar.columnconfigure(1, weight=1)
 
+        ttk.Label(self.root, text="Device controls", style="Head.TLabel").pack(anchor="w", padx=16, pady=(8, 0))
         map_row = ttk.Frame(self.root)
-        map_row.pack(fill="x", padx=16, pady=(12, 4))
-        ttk.Label(map_row, text="Mapping", style="Head.TLabel").pack(side="left")
-        ttk.Label(map_row, text="Device", style="Muted.TLabel").pack(side="left", padx=(24, 8))
+        map_row.pack(fill="x", padx=16, pady=4)
+        ttk.Label(map_row, text="Device", style="Muted.TLabel").pack(side="left", padx=(0, 8))
         self.device_var = tk.StringVar()
         self.device_combo = ttk.Combobox(map_row, textvariable=self.device_var, state="readonly", width=36)
-        self.device_combo.pack(side="left")
+        self.device_combo.pack(side="left", fill="x", expand=True)
         self.device_combo.bind("<<ComboboxSelected>>", lambda _e: self._show_pane())
         self.claim_btn = ttk.Button(map_row, text="Claim", command=self._claim_selected)
         self.claim_btn.pack(side="left", padx=8)
-        ttk.Button(map_row, text="Mini keyboard mapper…", command=self._open_minikey).pack(side="right", padx=4)
 
         self.pane_host = ttk.Frame(self.root)
         self.pane_host.pack(fill="both", expand=True, padx=16, pady=8)
@@ -178,9 +236,80 @@ class ReceiverApp(LegacyControlsMixin):
         self._build_trackpad_pane()
         self._build_mic_pane()
         self._build_webcam_pane()
+        self._build_minikey_pane()
 
         self.status = ttk.Label(self.root, text="Idle.", style="Muted.TLabel")
         self.status.pack(fill="x", padx=16, pady=(0, 12))
+
+    def _minikey_current_hub(self) -> str:
+        hub = self.hub_var.get().strip()
+        return f"http://{hub}:27180" if hub and not hub.startswith("http") else hub
+
+    def _minikey_hub_changed(self, *_args) -> None:
+        editor = getattr(self, "minikey_editor", None)
+        if editor is not None:
+            editor.set_receiver_hub(self._minikey_current_hub())
+            self._update_minikey_inventory()
+
+    def _build_minikey_pane(self) -> None:
+        pane = ttk.Frame(self.pane_host)
+        self.panes["minikey"] = pane
+        self.minikey_inventory = ttk.Label(pane, style="Muted.TLabel", wraplength=660)
+        self.minikey_inventory.pack(anchor="w", pady=4)
+        actions = ttk.Frame(pane)
+        actions.pack(fill="x")
+        self.minikey_open = ttk.Button(actions, text="Open editor for current hub", command=self._open_minikey_editor)
+        self.minikey_open.pack(side="left")
+        self.minikey_close = ttk.Button(actions, text="Close editor / stop media", command=self._close_minikey_editor, state="disabled")
+        self.minikey_close.pack(side="left", padx=8)
+        # Keep lifecycle buttons outside the scroll area at smaller window sizes.
+        viewport = ttk.Frame(pane)
+        viewport.pack(fill="both", expand=True, pady=4)
+        canvas = tk.Canvas(viewport, highlightthickness=0, bg=BG)
+        scroll = ttk.Scrollbar(viewport, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        self.minikey_host = ttk.Frame(canvas)
+        item = canvas.create_window((0, 0), window=self.minikey_host, anchor="nw")
+        self.minikey_host.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(item, width=e.width))
+
+    def _open_minikey_editor(self) -> None:
+        from client.minikey_ui import MiniKeyEditor
+        if self.minikey_editor is not None:
+            self._minikey_hub_changed()
+            return
+        self.minikey_editor = MiniKeyEditor(self.minikey_host, self._minikey_current_hub())
+        self.minikey_editor.window.pack(fill="both", expand=True)
+        self._update_minikey_inventory()
+        self._minikey_opened = True
+        self.minikey_open.configure(state="disabled")
+        self.minikey_close.configure(state="normal")
+        self.minikey_quick_stop.configure(state="normal")
+
+    def _update_minikey_inventory(self) -> None:
+        meta = next((value for value in getattr(self, "_device_meta", {}).values()
+                     if value["adapter"] == "minikey"), {})
+        changed = getattr(self.minikey_editor, "_hub_changed", False) is True
+        self.minikey_inventory.configure(text=(
+            "Hub changed: editor is frozen. Close/reopen for the current hub; Stop still works. " if changed else "") +
+            "MINI: " + meta.get("status", "unknown — hub offline") +
+            ". Inventory is not descriptor compatibility. Inspect and select a target explicitly.")
+        if self.minikey_editor is not None:
+            self.minikey_editor.set_inventory_available(meta.get("available", False))
+
+    def _close_minikey_editor(self) -> None:
+        if self.minikey_editor is not None:
+            self.minikey_editor.close()
+            self.minikey_editor = None
+        self.minikey_open.configure(state="normal")
+        self.minikey_close.configure(state="disabled")
+        self.minikey_quick_stop.configure(state="disabled")
+
+    def _stop_minikey_media(self) -> None:
+        if self.minikey_editor is not None:
+            self.minikey_editor._stop_media()
 
     def _group(self, parent: ttk.Frame, title: str) -> ttk.Frame:
         box = ttk.Frame(parent, style="Panel.TFrame")
@@ -355,42 +484,19 @@ class ReceiverApp(LegacyControlsMixin):
             hub = f"http://{hub}:27180"
         try:
             payload = claim.request(hub, "GET", "/v1/devices")
-        except SystemExit:
-            return [], {}
-        except Exception:
-            return [], {}
-        present: set[str] = set()
-        for row in payload.get("devices") or []:
-            for name in row.get("adapters") or []:
-                present.add(name)
-        routes = payload.get("routes") or {}
-        labels = []
-        meta = {}
-        for adapter, title in SUPPORTED:
-            claimed = adapter in routes
-            on_hub = adapter in present
-            if on_hub and claimed:
-                suffix = "claimed"
-            elif on_hub:
-                suffix = "not claimed"
-            elif claimed:
-                suffix = "claimed — not on hub"
-            else:
-                suffix = "not on hub"
-            label = f"{title}  ({suffix})"
-            labels.append(label)
-            meta[label] = {
-                "adapter": adapter,
-                "claimed": claimed,
-                "present": on_hub,
-            }
-        self._last_devices = payload.get("devices") or []
-        return labels, meta
+            controls = device_controls(payload)
+            self._last_devices = (payload.get("devices") or []) if isinstance(payload, dict) else []
+            return controls
+        except (Exception, SystemExit):
+            self._last_devices = []
+            return device_controls(None)
 
     def _refresh_devices(self) -> None:
         selected = self._selected_adapter()
         labels, meta = self._inventory()
         self._device_meta = meta
+        if hasattr(self, "minikey_inventory"):
+            self._update_minikey_inventory()
         current = self.device_var.get()
         self.device_combo["values"] = labels
         if labels and current not in labels:
@@ -422,7 +528,14 @@ class ReceiverApp(LegacyControlsMixin):
         if adapter in self.panes:
             self.panes[adapter].pack(fill="both", expand=True)
         meta = getattr(self, "_device_meta", {}).get(self.device_var.get()) or {}
-        self.claim_btn.configure(state=("normal" if meta and not meta.get("claimed") and adapter != "webcam" else "disabled"))
+        if adapter == "minikey" and not self._minikey_opened:
+            self._open_minikey_editor()
+        if adapter in {"minikey", "webcam"}:
+            self.claim_btn.pack_forget()  # These panes own explicit, non-UDP activation.
+        else:
+            self.claim_btn.pack(side="left", padx=8)
+        self.claim_btn.configure(state=("normal" if meta.get("present") and not meta.get("claimed")
+                                        and adapter in claim.CONNECT else "disabled"))
 
     def _toggle_connect(self) -> None:
         if self._busy:
@@ -493,8 +606,8 @@ class ReceiverApp(LegacyControlsMixin):
 
     def _claim_selected(self) -> None:
         adapter = self._selected_adapter()
-        if not adapter:
-            return
+        if not adapter or adapter == "minikey":
+            return  # MINI never enters generic claim dispatch, including direct calls.
         if adapter == "webcam":
             self._start_camera()  # Never route camera activation through the generic UDP claim path.
             return
@@ -591,12 +704,13 @@ class ReceiverApp(LegacyControlsMixin):
             self.root.mainloop()
         finally:
             try:
-                if getattr(self, "minikey_window", None) is not None:
-                    try:
-                        self.minikey_window.close()
-                    except Exception as exc:
-                        # A new optional editor must never skip existing stream/storage cleanup.
-                        print(f"Mini-keyboard cleanup failed: {type(exc).__name__}", file=sys.stderr)
+                for editor in (getattr(self, "minikey_editor", None), getattr(self, "minikey_window", None)):
+                    if editor is not None:
+                        try:
+                            editor.close()
+                        except Exception as exc:
+                            # Optional controls must never skip existing stream/storage cleanup.
+                            print(f"Mini-keyboard cleanup failed: {type(exc).__name__}", file=sys.stderr)
                 try:
                     from client.common.minikey_receiver import shutdown_all
                     media_clean = shutdown_all()

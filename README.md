@@ -479,9 +479,12 @@ and neutralizes held input when the stream goes stale.
 
 ## Mini keyboard mapper
 
-The receiver's **Mini keyboard mapper…** button integrates the MINI `1189:8890`
-three-button/one-dial device. Inspect the hub, **explicitly select its current USB
-connection**, edit/save a desired profile, then **Prepare selected device →
+Select **Mini keyboard** under **Device controls** for the MINI `1189:8890`
+three-button/one-dial editor and media controls. Presence is separate from hub
+support: old hubs report an update requirement; opted-out hubs report disabled
+operations. Webcam and microphone entries expose their own controls, not key
+mapping. Inspect the hub, **explicitly select its current USB connection**,
+edit/save a desired profile, then **Prepare selected device →
 Confirm & apply**. Programming is on the USB-owning hub, never through a Windows
 vendor executable. Live writes support only the exact reviewed descriptors and
 **report3, layer 1**; other variants/layers remain offline previews.
@@ -502,7 +505,10 @@ journaled and blocks another write until operator review; no silent retry.
 The left-button Play/Pause command and persistence across unplug/replug were
 verified on one device. Other assignments and integrated native injection still
 need acceptance testing. Source/repository shipment does not install either end,
-restart services or program the remaining controls. See [mini-keyboard mapper](docs/minikey.md)
+restart services or program the remaining controls. Source-linked installations
+also need an approved receiver restart to load changed UI code; Show/Hide only
+raises the existing process. Preserve existing claims and feature configuration
+when updating the hub. See [mini-keyboard mapper](docs/minikey.md)
 for protocol, journal recovery, tests, deployment and rollback boundaries.
 
 ## Webcam (Linux receiver preview)

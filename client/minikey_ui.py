@@ -14,11 +14,12 @@ from client.common.minikey_receiver import Receiver
 from proto.minikey import ACTIONS, CONTROLS, VARIANTS, MiniKeyError, default_profile, preview, validate_profile
 
 
-class MiniKeyWindow:
-    def __init__(self, root, hub: str):
-        self.window=tk.Toplevel(root)
-        self.window.title('PortClaim — Mini keyboard mapper')
-        self.window.geometry('940x860');self.window.minsize(780,760)
+class MiniKeyEditor:
+    """Reusable offline-first editor. Its hub origin is immutable for its lifetime."""
+    def __init__(self, root, hub: str, *, window=None):
+        self.window=window if window is not None else ttk.Frame(root)
+        self._hub_changed=False
+        self._inventory_available=True  # Standalone host has no /v1/devices gate.
         self._closed=self._busy=False
         self._events=queue.Queue(maxsize=1)
         self._cancel=threading.Event()
@@ -36,23 +37,23 @@ class MiniKeyWindow:
         self.inventory=tk.StringVar(master=self.window,value='Inspect, then explicitly select a current device.')
         self.media_status=tk.StringVar(master=self.window,value='Media stopped; no startup or bulk-Connect claim.')
         self._build();self._set_profile(default_profile())
-        self.window.protocol('WM_DELETE_WINDOW',self.close)
         self._after_id=self.window.after(100,self._poll)
 
     def _build(self):
-        host=ttk.Frame(self.window,padding=12);host.pack(fill='both',expand=True)
+        host=ttk.Frame(self.window,padding=6);host.pack(fill='both',expand=True)
         ttk.Label(host,text='Mini keyboard — 3 buttons + dial',style='Head.TLabel').pack(anchor='w')
-        ttk.Label(host,text='Profiles are desired settings, not device readback or backups. Apply writes persistently. '
-                  'Only report3/layer 1 is enabled for live programming; slot 1 Play/Pause was hardware-tested. '
-                  'Other assignments require your verification.',wraplength=880).pack(anchor='w',pady=6)
-        ttk.Label(host,text='Frozen hub: '+(self._hub or 'invalid / unset — offline editing available'),wraplength=880).pack(anchor='w')
+        ttk.Label(host,text='Profiles are desired settings, not readback or backups. Apply writes persistently. '
+                  'Live: report3/layer 1 only. Only slot 1 Play/Pause was hardware-tested; verify other assignments.',
+                  wraplength=660).pack(anchor='w',pady=4)
+        self.origin_status=tk.StringVar(master=self.window,value='Frozen hub: '+(self._hub or 'invalid / unset — offline editing available'))
+        ttk.Label(host,textvariable=self.origin_status,wraplength=660).pack(anchor='w')
         row=ttk.Frame(host);row.pack(fill='x',pady=5)
         self.inspect_btn=ttk.Button(row,text='Inspect hub (read-only)',command=self._inspect)
         self.inspect_btn.pack(side='left')
         self.target_combo=ttk.Combobox(row,textvariable=self.target,state='readonly',values=(),width=30)
         self.target_combo.pack(side='left',padx=8)
         self.target_combo.bind('<<ComboboxSelected>>',self._target_changed)
-        ttk.Label(host,textvariable=self.inventory,wraplength=880).pack(anchor='w',pady=4)
+        ttk.Label(host,textvariable=self.inventory,wraplength=660).pack(anchor='w',pady=4)
         grid=ttk.Frame(host);grid.pack(fill='x',pady=4)
         for row,(key,label,slot) in enumerate(CONTROLS):
             ttk.Label(grid,text=f'{label} [slot {slot}]').grid(row=row,column=0,sticky='w',pady=2)
@@ -68,7 +69,7 @@ class MiniKeyWindow:
         combo=ttk.Combobox(row,textvariable=self.variant,state='readonly',values=VARIANTS,width=14)
         combo.pack(side='left',padx=8);combo.bind('<<ComboboxSelected>>',self._changed)
         ttk.Label(host,text='Leave unchanged omits a slot; it does not disable it. Dial press defaults to unchanged. '
-                  'Stop media before preparing a write.',wraplength=880).pack(anchor='w',pady=4)
+                  'Stop media before preparing a write.',wraplength=660).pack(anchor='w',pady=4)
         row=ttk.Frame(host);row.pack(fill='x',pady=4)
         for text,command in (('Media preset',self._preset),('Load local profile',self._load),
                              ('Save local profile',self._save),('Preview packets',self._preview)):
@@ -78,17 +79,48 @@ class MiniKeyWindow:
         self.prepare_btn.pack(side='left',padx=3)
         self.apply_btn=ttk.Button(row,text='Confirm & apply…',command=self._apply)
         self.apply_btn.pack(side='left',padx=3)
+        row=ttk.Frame(host);row.pack(fill='x',pady=4)
         self.start_btn=ttk.Button(row,text='Start media here',command=self._start_media)
         self.start_btn.pack(side='left',padx=3)
         self.stop_btn=ttk.Button(row,text='Stop media',command=self._stop_media)
         self.stop_btn.pack(side='left',padx=3)
-        ttk.Label(host,textvariable=self.media_status,wraplength=880).pack(anchor='w',pady=3)
-        ttk.Label(host,textvariable=self.status,wraplength=880).pack(anchor='w',pady=3)
+        ttk.Label(host,textvariable=self.media_status,wraplength=660).pack(anchor='w',pady=3)
+        ttk.Label(host,textvariable=self.status,wraplength=660).pack(anchor='w',pady=3)
         output=ttk.Frame(host);output.pack(fill='both',expand=True)
-        self.output=tk.Text(output,height=8,wrap='word',state='disabled')
+        self.output=tk.Text(output,height=4,width=40,wrap='word',state='disabled')
         scroll=ttk.Scrollbar(output,orient='vertical',command=self.output.yview)
         self.output.configure(yscrollcommand=scroll.set)
         self.output.pack(side='left',fill='both',expand=True);scroll.pack(side='right',fill='y')
+
+    def set_receiver_hub(self, hub):
+        """Never retarget a live editor, even temporarily during a modal dialog.
+
+        Once the receiver origin changes, require explicit close/reopen. Stop and
+        local profile editing remain usable; an already sent Apply is not undone.
+        """
+        if self._closed or self._hub_changed:return
+        try:origin=hub_origin(hub)
+        except MiniKeyError:origin=None
+        if origin==self._hub:return
+        self._hub_changed=True
+        self._devices={};self._capabilities={};self.target.set('')
+        self.target_combo.configure(values=())
+        self.origin_status.set('Receiver hub changed. Editor remains frozen to '+(self._hub or 'unset')+
+                               '. Close/reopen for the current hub. Stop media remains available.')
+        self._invalidate()
+
+    def set_inventory_available(self, available):
+        """Main inventory can revoke live controls, never establish compatibility."""
+        if self._closed or available == self._inventory_available:return
+        self._inventory_available=available
+        # Re-enablement is not permission to reuse a target inspected while disabled.
+        self._devices={};self._capabilities={};self.target.set('')
+        self.target_combo.configure(values=())
+        if not available:
+            self.inventory.set('Live controls unavailable in receiver inventory. Read-only inspection, offline editing and Stop remain available.')
+        else:
+            self.inventory.set('Receiver inventory available again. Inspect and select a target explicitly.')
+        self._invalidate()
 
     def _set_output(self,text):
         self.output.configure(state='normal');self.output.delete('1.0','end')
@@ -127,12 +159,12 @@ class MiniKeyWindow:
         return bool(self._media and self._media.thread and self._media.thread.is_alive())
 
     def _controls(self):
-        idle=not self._busy and not self._closed
-        selected=bool(self._devices.get(self.target.get(),{}).get('generation'))
+        idle=not self._busy and not self._closed and not self._hub_changed
+        selected=self._inventory_available and bool(self._devices.get(self.target.get(),{}).get('generation'))
         media=self._running()
         self.inspect_btn.configure(state='normal' if idle and self._hub else 'disabled')
         self.prepare_btn.configure(state='normal' if idle and selected and not media and not self._uncertain and self._capabilities.get('apply_available') else 'disabled')
-        ready=self._prepared and self._prepared['until']>time.monotonic()
+        ready=self._inventory_available and self._prepared and self._prepared['until']>time.monotonic()
         self.apply_btn.configure(state='normal' if idle and ready and not media else 'disabled')
         self.start_btn.configure(state='normal' if idle and selected and not media and self._capabilities.get('forwarding_available') else 'disabled')
         self.stop_btn.configure(state='normal' if media else 'disabled')
@@ -183,17 +215,20 @@ class MiniKeyWindow:
             self._busy=False;self._controls();self.status.set('Could not start operation; nothing sent.')
 
     def _inspect(self):
-        if self._closed or self._busy:return
+        if self._closed or self._busy or self._hub_changed:return
         if not self._hub:
             self.inventory.set(self._hub_error or 'Hub unset.');return
         try:
-            client=self._get_client();self._invalidate()
+            client=self._get_client()
+            self._devices={};self._capabilities={};self.target.set('')
+            self.target_combo.configure(values=())
+            self._invalidate()
             self.inventory.set('Inspecting cached descriptors and operation status…')
             self._run('inspect',client.snapshot)
         except MiniKeyError as exc:self.inventory.set(str(exc))
 
     def _prepare(self):
-        if self._closed or self._busy or self._running() or self._uncertain:return
+        if self._closed or self._busy or self._hub_changed or not self._inventory_available or self._running() or self._uncertain:return
         try:
             target=self._selected();profile=self._profile()
             if profile['variant']!='report3' or profile['layer']!=1:
@@ -204,7 +239,7 @@ class MiniKeyWindow:
         except MiniKeyError as exc:self.status.set(str(exc))
 
     def _apply(self):
-        if self._closed or self._busy or self._running() or not self._prepared:return
+        if self._closed or self._busy or self._hub_changed or not self._inventory_available or self._running() or not self._prepared:return
         try:
             prepared=self._prepared
             if (time.monotonic()>=prepared['until'] or self._profile()!=prepared['profile']
@@ -217,7 +252,7 @@ class MiniKeyWindow:
                   'Other assignments are not hardware-qualified; partial saves are possible. '
                   'Closing this window cannot retract an Apply already received by the hub.\n\nApply these exact changes?')
             if not messagebox.askyesno('Confirm persistent MINI programming',text,parent=self.window):return
-            if self._closed:return
+            if self._closed or self._hub_changed:return
             if (self._prepared is not prepared or time.monotonic()>=prepared['until']
                     or self._profile()!=prepared['profile'] or self._selected()!=prepared['target']):
                 raise MiniKeyError('Proposal changed/expired during confirmation. Prepare again.')
@@ -228,7 +263,7 @@ class MiniKeyWindow:
             self._prepared=None;self._controls();self.status.set(str(exc))
 
     def _start_media(self):
-        if self._closed or self._busy or self._running():return
+        if self._closed or self._busy or self._hub_changed or not self._inventory_available or self._running():return
         try:
             target=self._selected();client=self._get_client()
             self._invalidate();self._media=Receiver(client,target);self._media.start();self._controls()
@@ -247,7 +282,7 @@ class MiniKeyWindow:
             if error:
                 if kind=='apply':self._uncertain=True
                 (self.inventory if kind=='inspect' else self.status).set(error)
-            elif kind=='inspect':
+            elif kind=='inspect' and not self._hub_changed and revision==self._revision:
                 self._capabilities=result
                 self._devices={d['connection_id']:d for d in result['devices']}
                 self.target_combo.configure(values=tuple(self._devices))
@@ -256,9 +291,12 @@ class MiniKeyWindow:
                 self._uncertain=bool(last and last['state'] in ('preparing','started','uncertain'))
                 self.inventory.set(('No MINI found.' if not self._devices else
                     f'{len(self._devices)} MINI device(s). Select a connection explicitly. ')+
-                    ('Hub update/opt-in required for live operations.' if not result.get('apply_available') else
+                    ('Hub update required for live operations.' if result['schema'] < 2 else
+                     'Hub operations disabled; inspection does not enable them.' if not result.get('apply_available') else
                      'Hub operations available; descriptor matching is not a configuration backup.')+
                     (f' Last write: {last["state"]} ({last["completed"]}/{last["total"]} reports).' if last else ''))
+            elif kind=='inspect':
+                self.inventory.set('Inspection discarded after editor/inventory change. Inspect again when available.')
             elif kind=='prepare' and revision==self._revision:
                 self._prepared={**result,'until':started+result['expires_in']}
                 self._set_output(json.dumps(result,indent=2))
@@ -283,3 +321,13 @@ class MiniKeyWindow:
             self._after_id=None
         try:self.window.destroy()
         except tk.TclError:pass
+
+
+class MiniKeyWindow(MiniKeyEditor):
+    """Standalone host for the same editor and guarded lifecycle."""
+    def __init__(self, root, hub: str):
+        window=tk.Toplevel(root)
+        window.title('PortClaim — Mini keyboard mapper')
+        window.geometry('940x860');window.minsize(780,760)
+        super().__init__(root,hub,window=window)
+        window.protocol('WM_DELETE_WINDOW',self.close)

@@ -2,8 +2,8 @@
 
 ## Status: integrated source, limited hardware qualification
 
-The receiver's **Mini keyboard mapper…** button integrates the MINI `1189:8890`
-three-button/one-dial device into PortClaim. There is no separate product/service,
+Select **Mini keyboard** in the receiver's **Device controls** selector to edit
+and operate the MINI `1189:8890` three-button/one-dial device inside PortClaim. There is no separate product/service,
 Windows vendor executable or vendor-runtime dependency. The implementation includes:
 
 - Six vendor control slots, media presets, explicit local profile save/load and
@@ -30,8 +30,10 @@ restoration exists; the original one-write authorization has been consumed.
 
 ## Operator flow
 
-1. Open the mapper from the existing receiver's Mapping row. The Hub origin is
-   frozen for that window. Close/reopen it to use a different hub.
+1. Select **Mini keyboard** under **Device controls**. Hardware presence and hub
+   capability are reported separately: missing hardware, an old hub needing an
+   update, and disabled operations are not the same state. The editor's Hub origin
+   is frozen; explicitly reopen the editor to use a different hub.
 2. Edit desired assignments. These are a proposed profile, **not current device
    settings**. The window does not load a file or inspect a device automatically.
 3. **Save local profile** writes only the receiver's `portclaim/minikey.json`:
@@ -264,8 +266,9 @@ rollback**, and the layer prefix's bank/active-layer distinction is unresolved.
 
 The one-button write approval has been consumed. Further persistent writes need
 new bounded approval. The integrated programming backend, prepare/confirm/Apply
-flow and authenticated media forwarding are still unimplemented. This hardware
-result supplies a narrow integration baseline, not an automatic enablement flag
+flow and authenticated media forwarding were implemented after this canary; they
+were not exercised by it. This hardware result supplies a narrow integration
+baseline, not an automatic enablement flag
 or authorization to deploy, restart services, or program the remaining controls.
 
 ### Why all controls appeared as C
@@ -309,7 +312,11 @@ Serials/full host paths are not exposed. Inventory never reads live reports,
 opens input nodes or captures events. Its legacy `programming_allowed: false`
 means inspection is not blanket write permission; schema-2 feature flags expose
 separate opt-in operations. Ordinary device discovery includes an explicit MINI
-media row but does not add it to generic UDP claims or bulk Connect.
+media row but does not add it to generic UDP claims or bulk Connect. The normal
+`GET /v1/devices` response also includes
+`capabilities.minikey = {"schema": 2, "enabled": <boolean>}` independently of
+presence. This is feature metadata only, not target selection or descriptor
+qualification. Old hubs without this field are shown as needing an update.
 
 Prepare and Apply allow only the exact reviewed configuration/report descriptors.
 Programming acquires the selected MINI event nodes exclusively so another
@@ -402,7 +409,12 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/linux -t .
 ## Deployment and remaining gates
 
 Source shipment is not installation or new hardware-write authority. Review and
-preserve active claims before an approved service interruption. The hub installer
+preserve active claims before an approved service interruption. A source-linked
+receiver can have current files on disk while its long-running Python process
+still displays old controls: Show/Hide does not reload code. Reload the receiver
+and update/restart the hub under an explicit interruption approval, preserving
+existing feature settings and restoring only the previously recorded routes.
+Do not use bulk Connect as deployment recovery or start a MINI lease implicitly. The hub installer
 copies inventory/backend/control plus flat `minikey_protocol.py` and
 `minikey_media.py`. `USB_LOOM_MINIKEY_ENABLED` defaults to 0. Setting it to exactly
 1 during approved installation opts in and includes Debian `libusb-1.0-0`; the

@@ -134,6 +134,29 @@ class HandlerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.REG.claim("minikey", {"dest": "127.0.0.1:12345"})
 
+    def test_device_catalog_reports_feature_state_without_a_mini_operation(self):
+        for enabled in (False, True):
+            h = self.handler('/v1/devices')
+            with self.subTest(enabled=enabled), \
+                    patch.object(server, 'inventory', return_value=[]), \
+                    patch.object(server.REG, 'snapshot', return_value={'routes': {}, 'clients': {}}), \
+                    patch.object(server.MINIKEY, 'enabled', enabled), \
+                    patch.object(server.MINIKEY, 'snapshot') as inspect, \
+                    patch.object(server.MINIKEY.backend, 'program') as program:
+                server.Handler.do_GET(h)
+                payload = h._json.call_args.args[1]
+                self.assertEqual(payload['capabilities']['minikey'], {'schema': 2, 'enabled': enabled})
+                self.assertEqual(payload['devices'], [])
+                inspect.assert_not_called()
+                program.assert_not_called()
+
+    def test_device_catalog_capabilities_require_authentication(self):
+        h = self.handler('/v1/devices', auth=False)
+        with patch.object(server, 'inventory') as scan:
+            server.Handler.do_GET(h)
+            scan.assert_not_called()
+            h._json.assert_called_once_with(401, {'error': 'token'})
+
     def test_installer_contains_discovery_module(self):
         install = Path(__file__).resolve().parents[2] / "deploy/install.sh"
         self.assertIn('"$ROOT/hub/minikey.py"', install.read_text())
