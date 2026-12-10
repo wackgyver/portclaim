@@ -66,6 +66,9 @@ class InstallTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(self.paths.env.stat().st_mode & 0o777, 0o600)
         self.assertTrue((self.paths.lib / "current/src/client/receiver_app.py").is_file())
+        for name in ('streamdock-sdk-LICENSE.txt', 'ajazz-akp03e-sdk-LICENSE.txt'):
+            self.assertEqual((self.paths.lib / 'current/src/docs' / name).read_bytes(),
+                             (installer.SOURCE_ROOT / 'docs' / name).read_bytes())
         self.assertFalse((self.paths.lib / "current/src/client/wasapi_out.py").exists())
         self.assertFalse((self.paths.lib / "current/src/client/windows").exists())
         self.assertFalse(any(p.name.startswith("test_") for p in (self.paths.lib / "current/src").rglob("*.py")))

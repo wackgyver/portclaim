@@ -1,0 +1,7 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: PortClaim Deck
+## Notes: Checked macro bindings and editor-only chat destinations. No saved variables.
+## Version: 1.0
+Data.lua
+PortClaimDeck.lua

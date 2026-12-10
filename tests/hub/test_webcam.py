@@ -127,12 +127,15 @@ class FlatDeploymentTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         modules = ("hid.py", "server.py", "audio.py", "trackpad.py", "webcam.py", "v4l2_capture.py",
                    "bluetooth_control.py", "bluetooth_bluez.py",
-                   "minikey.py", "minikey_backend.py", "minikey_control.py")
+                   "minikey.py", "minikey_backend.py", "minikey_control.py",
+                   "control_surface.py", "control_surface_control.py", "control_surface_worker.py",
+                   "control_surface_akp03e.py", "control_surface_sdk.py")
         with tempfile.TemporaryDirectory() as directory:
             for name in modules:
                 shutil.copyfile(root / "hub" / name, Path(directory) / name)
             for source in (root / "proto").glob("*.py"):
-                name = 'minikey_protocol.py' if source.name == 'minikey.py' else source.name
+                name = {'minikey.py': 'minikey_protocol.py',
+                        'control_surface.py': 'control_surface_protocol.py'}.get(source.name, source.name)
                 shutil.copyfile(source, Path(directory) / name)
             code = '''
 import os, socket, subprocess, ssl, http.server
@@ -146,6 +149,17 @@ assert 'bluetooth_bluez' not in __import__('sys').modules
 assert 'webcam' in server.CLAIMABLE
 assert not server.MINIKEY.enabled
 assert server.MINIKEY.pending is None and server.MINIKEY.lease is None
+assert not server.SURFACES.backend.available and server.SURFACES.lease is None
+assert 'control_surface' not in server.CLAIMABLE
+assert not any(name.startswith('StreamDock') for name in __import__('sys').modules)
+import control_surface_worker, control_surface_akp03e
+for model in ('n3', 'akp03e_v2'):
+    try: control_surface_worker.WorkerCapture(model)
+    except control_surface_worker.QualificationRequired: pass
+    else: raise AssertionError('unqualified worker enabled')
+try: control_surface_akp03e.blocked_transport_factory(allow_native=True)
+except control_surface_akp03e.QualificationRequired: pass
+else: raise AssertionError('native AKP03E transport enabled')
 '''
             result = subprocess.run([sys.executable, "-c", code], cwd=directory,
                                     env={**os.environ, "PYTHONPATH": "", "PYTHONNOUSERSITE": "1",
@@ -155,8 +169,15 @@ assert server.MINIKEY.pending is None and server.MINIKEY.lease is None
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         installer = (root / "deploy/install.sh").read_text()
         for name in ("webcam.py", "v4l2_capture.py", "mjpeg.py", "bluetooth_control.py", "bluetooth_bluez.py",
-                     "minikey.py", "minikey_backend.py", "minikey_control.py", "minikey_protocol.py", "minikey_media.py"):
+                     "minikey.py", "minikey_backend.py", "minikey_control.py", "minikey_protocol.py", "minikey_media.py",
+                     "control_surface.py", "control_surface_control.py", "control_surface_worker.py", "control_surface_protocol.py",
+                     "control_surface_akp03e.py", "control_surface_sdk.py", "ajazz-akp03e-sdk-LICENSE.txt"):
             self.assertIn(name, installer)
+        deploy = (root / 'deploy/Deploy-Hub.ps1').read_text()
+        self.assertIn('mkdir -p /tmp/usb-loom/docs', deploy)
+        self.assertIn('"docs/streamdock-sdk-LICENSE.txt"', deploy)
+        self.assertIn('"docs/ajazz-akp03e-sdk-LICENSE.txt"', deploy)
+        self.assertIn('"${Target}:/tmp/usb-loom/docs/"', deploy)
 
 
 class DiscoveryTests(unittest.TestCase):

@@ -1,0 +1,23 @@
+// PortClaim's owned virtual keyboard only. Never set as the global keymap.
+xkb_keymap {
+    xkb_keycodes { include "evdev+aliases(qwerty)"
+        <FK13> = 191; <FK14> = 192; <FK15> = 193;
+        <FK16> = 194; <FK17> = 195; <FK18> = 196;
+        <FK19> = 197; <FK20> = 198; <FK21> = 199;
+    };
+    xkb_types { include "complete" };
+    xkb_compatibility { include "complete" };
+    xkb_symbols {
+        include "pc+us+inet(evdev)"
+        name[Group1] = "PortClaim WoW F13-F21 v1";
+        key <FK13> { type="ONE_LEVEL", [ F13 ] };
+        key <FK14> { type="ONE_LEVEL", [ F14 ] };
+        key <FK15> { type="ONE_LEVEL", [ F15 ] };
+        key <FK16> { type="ONE_LEVEL", [ F16 ] };
+        key <FK17> { type="ONE_LEVEL", [ F17 ] };
+        key <FK18> { type="ONE_LEVEL", [ F18 ] };
+        key <FK19> { type="ONE_LEVEL", [ F19 ] };
+        key <FK20> { type="ONE_LEVEL", [ F20 ] };
+        key <FK21> { type="ONE_LEVEL", [ F21 ] };
+    };
+};

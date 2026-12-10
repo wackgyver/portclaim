@@ -22,11 +22,12 @@ if ($Identity) { $sshArgs = @("-i", $Identity) + $sshArgs }
 
 function Invoke-Remote([string] $remote) {
     & ssh @sshArgs $Target $remote
-    if ($LASTEXITCODE -ne 0) { throw "ssh failed ($LASTEXITCODE): $remote" }
+    # Remote installer arguments can contain credentials; never echo them on failure.
+    if ($LASTEXITCODE -ne 0) { throw "ssh failed ($LASTEXITCODE); remote command omitted" }
 }
 
 Write-Host "Pushing $root -> ${Target}:/tmp/usb-loom"
-Invoke-Remote "mkdir -p /tmp/usb-loom"
+Invoke-Remote "mkdir -p /tmp/usb-loom/docs"
 # Windows OpenSSH scp rejects comma-separated local files. Push directories.
 & scp @sshArgs -r `
     (Join-Path $root "hub") `
@@ -35,6 +36,11 @@ Invoke-Remote "mkdir -p /tmp/usb-loom"
     (Join-Path $root "client") `
     "${Target}:/tmp/usb-loom/"
 if ($LASTEXITCODE -ne 0) { throw "scp failed" }
+# Copy only the reference notice required by install.sh, not arbitrary local docs.
+foreach ($notice in @("docs/streamdock-sdk-LICENSE.txt", "docs/ajazz-akp03e-sdk-LICENSE.txt")) {
+    & scp @sshArgs (Join-Path $root $notice) "${Target}:/tmp/usb-loom/docs/"
+    if ($LASTEXITCODE -ne 0) { throw "SDK reference notice copy failed" }
+}
 
 Invoke-Remote "rm -f /tmp/usb-loom/deploy/usb-loom.env"
 Invoke-Remote "sed -i 's/\r$//' /tmp/usb-loom/deploy/*.sh; sh /tmp/usb-loom/deploy/install.sh --token $Token"

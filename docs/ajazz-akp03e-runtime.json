@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "purpose": "Optional hub-only SDK runtime provenance; not a device qualification or activation grant",
+  "platform": "Linux x86_64, CPython 3.13",
+  "sdk_revision": "5db8e47ec492c7d46bdfb8399ba6d8910f88eb68",
+  "artifacts": {
+    "sdk-source.tar.gz": {
+      "url": "https://codeload.github.com/tomekceszke/ajazz-akp03e/tar.gz/5db8e47ec492c7d46bdfb8399ba6d8910f88eb68",
+      "bytes": 19102,
+      "sha256": "e74a9af8793cfc9e52635dca5b62b786b9104d63b6a1a1918c769d63cdc739a7"
+    },
+    "hid-1.0.9-py3-none-any.whl": {
+      "version": "1.0.9",
+      "url": "https://files.pythonhosted.org/packages/b8/c7/f0e1ad95179f44a6fc7a9140be025812cc7a62cf7390442b685a57ee1417/hid-1.0.9-py3-none-any.whl",
+      "bytes": 4959,
+      "sha256": "6b9289e00bbc1e1589bec0c7f376a63fe03a4a4a1875575d0ad60e3e11a349f4"
+    },
+    "pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl": {
+      "version": "13.0.0",
+      "url": "https://files.pythonhosted.org/packages/ef/fe/f5cdaa2d1c4086e757430f368c271a58ee29cfe7378e7ae7b9d964015c25/pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "bytes": 7142544,
+      "sha256": "5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582"
+    },
+    "libhidapi-hidraw0_0.14.0-1+b2_amd64.deb": {
+      "version": "0.14.0-1+b2",
+      "url": "https://deb.debian.org/debian/pool/main/h/hidapi/libhidapi-hidraw0_0.14.0-1+b2_amd64.deb",
+      "bytes": 12664,
+      "sha256": "89c546cb55be403ce63fe668baff2515979100a30fa07e2b97de186b9c07f01e",
+      "provenance": "Matched Debian package metadata; extract privately, do not system-install"
+    },
+    "ajazz_akp03e-0.1.0-py3-none-any.whl": {
+      "bytes": 15400,
+      "sha256": "926855ce1186b7f7aa3a65c06220f3ea2305cd39ee68713abfaa46e82ca3abe9",
+      "provenance": "Locally built wheel from the pinned SDK using its upstream hatchling configuration; module bytes checked against source"
+    }
+  },
+  "licenses": "Preserve SDK MIT license, wheel dist-info license directories and Debian package copyright notices with the installed runtime"
+}

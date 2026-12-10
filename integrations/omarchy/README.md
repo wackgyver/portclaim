@@ -20,6 +20,16 @@ desktop's default microphone merely to route one application. Configure shortcut
 separately, check for collisions, and update Omarchy's keybinding learner whenever
 remapping one. No specific shortcut is reserved by this package.
 
+## Optional OpenDeck dial commands
+
+[Omarchy dial controls](../../docs/omarchy-dials.md) documents the separately
+installed `opendeck-dial-control` helper: native volume/mute and idle policy,
+plus bounded software dimming for one SDR SUNSHINE output. Run
+`python3 tools/install_opendeck_dials.py --dry-run` from the source/artifact root
+before an explicit installation. It does not modify profiles, bind shortcuts,
+apply a shader or activate hardware. Existing destinations are never overwritten.
+OpenDeck owns encoder assignments; the PortClaim receiver stays a transport.
+
 ## Optional webcam
 
 See [the webcam guide](../../docs/webcam.md) for dedicated V4L2 loopback setup,

@@ -66,6 +66,11 @@ install -m 0644 "$ROOT/hub/bluetooth_control.py" "$ROOT/hub/bluetooth_bluez.py" 
 install -m 0644 "$ROOT/hub/minikey.py" "$ROOT/hub/minikey_backend.py" "$ROOT/hub/minikey_control.py" /usr/local/lib/usb-loom/
 install -m 0644 "$ROOT/proto/minikey.py" /usr/local/lib/usb-loom/minikey_protocol.py
 install -m 0644 "$ROOT/proto/minikey_media.py" /usr/local/lib/usb-loom/minikey_media.py
+# SDK bridge only. The pinned akp03e-sdk runtime is separately provisioned;
+# module installation never imports it or activates a device.
+install -m 0644 "$ROOT/hub/control_surface.py" "$ROOT/hub/control_surface_control.py" "$ROOT/hub/control_surface_worker.py" "$ROOT/hub/control_surface_akp03e.py" "$ROOT/hub/control_surface_sdk.py" /usr/local/lib/usb-loom/
+install -m 0644 "$ROOT/proto/control_surface.py" /usr/local/lib/usb-loom/control_surface_protocol.py
+install -m 0644 "$ROOT/docs/streamdock-sdk-LICENSE.txt" "$ROOT/docs/ajazz-akp03e-sdk-LICENSE.txt" /usr/local/lib/usb-loom/
 install -m 0644 "$ROOT/proto/sb10.py" /usr/local/lib/usb-loom/sb10.py
 install -m 0644 "$ROOT/proto/au10.py" /usr/local/lib/usb-loom/au10.py
 install -m 0644 "$ROOT/proto/tp10.py" /usr/local/lib/usb-loom/tp10.py

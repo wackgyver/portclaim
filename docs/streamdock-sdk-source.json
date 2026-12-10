@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/MiraboxSpace/StreamDock-Device-SDK",
+  "revision": "fc124cb5bc8fe0cd6c72d3f2af80588adc7dcffb",
+  "license": "MIT",
+  "purpose": "Statically reviewed source inputs; not a native-library runtime manifest or hardware qualification",
+  "files": {
+    "LICENSE": {
+      "bytes": 1069,
+      "sha256": "ab90d64cbe5d51523abedc8f2b053326646193f49aabfd8d4755b3a4c01193c8"
+    },
+    "Python-SDK/src/StreamDock/ProductIDs.py": {
+      "bytes": 7017,
+      "sha256": "7d6a7a711fce8732a607432e47b01e153bc5306d21a0a7eb8a9b23d28f16e500"
+    },
+    "Python-SDK/src/StreamDock/InputTypes.py": {
+      "bytes": 3895,
+      "sha256": "400b14b1d4312c6b335499ce7833c0143283834f831205027d15206009d950de"
+    },
+    "Python-SDK/src/StreamDock/Devices/StreamDock.py": {
+      "bytes": 31093,
+      "sha256": "5e1dd723bd3e86021f7fe881f2da2aa03e4cffd573b2565ff538234667a58d35"
+    },
+    "Python-SDK/src/StreamDock/Devices/StreamDockN1.py": {
+      "bytes": 8991,
+      "sha256": "df890028bc489c71eddeb7ec03d2670c46000f4928699e07a60b9a7a078ba5fa"
+    },
+    "Python-SDK/src/StreamDock/Devices/StreamDockN3.py": {
+      "bytes": 5214,
+      "sha256": "31b1b6571b8f9322aea5a2815ce0bf1b4270c54d7d0902af234db0435eec8ae2"
+    },
+    "Python-SDK/src/StreamDock/Devices/StreamDockN4Pro.py": {
+      "bytes": 8806,
+      "sha256": "7384a52cf9a4d52e7b9f2395d65eb5b79fc72e62aab1fa587a0dab0ce4e95807"
+    },
+    "Python-SDK/src/StreamDock/Transport/LibUSBHIDAPI.py": {
+      "bytes": 48750,
+      "sha256": "d052cfe1fb979bcd5a45aaadb938602397b428b9e00c834cb6be67a73c5651ec"
+    }
+  }
+}

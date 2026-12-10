@@ -4,7 +4,8 @@ LAN claim fabric for input devices. A dedicated Linux USB hub owns the
 physical ports, the device drivers, and the on-wire protocols. Any machine
 with a Receiver **claims** a device from a dropdown and injects. Desktop
 video stays on a **software KVM** (Apollo / Artemis is one example). This
-is not usbip and not a game plugin.
+is not usbip. The core fabric needs no game plugin; an optional WoW companion
+interprets explicitly mapped deck inputs inside the game.
 
 Site IPs, keys, and tokens belong in env vars or a local `ONBOARDING.md`
 (gitignored). This README is the public map: product, protocol, how to
@@ -91,6 +92,10 @@ Optional mini keyboard: **MK/1 media taps over authenticated HTTP on the same
 control port**, with a private exclusive lease, no UDP port and no bulk Connect.
 Its mapper also provides an explicit prepare/confirm/apply programming flow.
 See [Mini keyboard](docs/minikey.md).
+
+Optional AJAZZ control surface: **CS/1 input plus owner-bound LCD/brightness
+output over authenticated HTTP on the same control port**. Explicit Preview
+connection only; OpenDeck owns mappings. See [OpenDeck relay](docs/opendeck.md).
 
 Optional webcam: **MJPEG/1 over authenticated HTTP on the same control port**,
 not a new UDP port. Video-only Linux receiver preview, disabled on the hub until
@@ -260,7 +265,9 @@ Write your real numbers in local `ONBOARDING.md`, not in git.
   (thinkfan). Neither restarts the hub unit.
 
 ```powershell
+ssh -i $KEY -o IdentitiesOnly=yes root@HUB "mkdir -p /tmp/usb-loom/docs"
 scp -i $KEY -o IdentitiesOnly=yes -r hub proto deploy client root@HUB:/tmp/usb-loom/
+scp -i $KEY -o IdentitiesOnly=yes docs/streamdock-sdk-LICENSE.txt docs/ajazz-akp03e-sdk-LICENSE.txt root@HUB:/tmp/usb-loom/docs/
 ssh -i $KEY -o IdentitiesOnly=yes root@HUB "sed -i 's/\r$//' /tmp/usb-loom/deploy/*.sh; rm -f /tmp/usb-loom/deploy/usb-loom.env; sh /tmp/usb-loom/deploy/install.sh --token $USB_LOOM_TOKEN"
 ```
 
@@ -453,6 +460,7 @@ profile; no compositor or dictation keybinding is installed automatically.
 | `ta320` | Claim only. SidestickBridge stays Windows. |
 | `webcam` | Explicit MJPEG HTTP pull → FFmpeg → dedicated `PortClaim Camera` V4L2 loopback (preview) |
 | Mini keyboard | Explicit MK/1 HTTP pull → dedicated media-only uinput device; mapper owns Start/Stop |
+| AJAZZ AKP03E rev.2 | Explicit CS/1 two-way relay → OpenDeck device provider; OpenDeck owns actions (Preview) |
 
 Xbox stick direction is normalized at the receiver's platform boundary: Linux
 keeps evdev's negative-up Y axes; Windows converts them to XInput's positive-up
@@ -510,6 +518,46 @@ also need an approved receiver restart to load changed UI code; Show/Hide only
 raises the existing process. Preserve existing claims and feature configuration
 when updating the hub. See [mini-keyboard mapper](docs/minikey.md)
 for protocol, journal recovery, tests, deployment and rollback boundaries.
+
+## StreamDock / AJAZZ control surfaces (AKP03E SDK preview)
+
+**[OpenDeck owns mapping; PortClaim only connects](docs/opendeck.md).** PortClaim
+owns the selected hub-attached AJAZZ and relays button/dial edges plus live LCD
+images/brightness. Run OpenDeck, select **StreamDock / AJAZZ** under **Device
+controls**, then click **Connect**. The panel contains one Connect/Disconnect
+button and connection status—not a mapper, profile editor or application launcher.
+The click discovers the unique supported AJAZZ and revalidates its exact USB
+connection/generation. Ambiguity, another owner or an unavailable hub is refused
+before claiming. Startup and bulk Connect never activate a deck.
+
+Optional [Omarchy dial controls](docs/omarchy-dials.md) provide native volume/mute,
+idle-policy toggling and bounded software dimming of a Sunshine-captured picture.
+Their explicit helper installer does not bind a profile or activate hardware;
+OpenDeck keeps ownership of all actions. Identify physical dials before assigning
+functions. The built-in device-brightness action is global across connected decks.
+
+Healthy connections have no idle/session-age cutoff; hiding the receiver or
+switching device panes keeps them running. Disconnect, application exit, peer loss,
+device change or a bounded transport/output failure ends the session. There is no
+automatic reconnect/retry or imported game action. General inventory polling does
+not stop a live owner; the relay's own liveness checks do.
+
+**AKP03E `0300:3002` supports an explicitly enabled preview** with a separately
+installed, pinned hub SDK runtime. It reuses the upstream transport, initialization
+and parser inside an isolated worker, with exact vendor-interface selection and
+immediate/15-second keep-alive. Connection sets brightness to 50% and clears LCD
+icons on startup. No automatic reconnect or ambiguous first-match fallback.
+
+Availability is separate from physical verification: the UI says Preview, not
+hardware-qualified. Use it and report missing behavior; a scripted controls test
+is not a release prerequisite. Other templates remain offline/fake-only. The
+receiver packages contain no native USB SDK. Legacy editor/WoW modules and private
+assets are retained for recovery, but are no longer mounted in the normal receiver
+UI. Their device-only keyboard protection remains installed; physical/global
+keyboard and dictation configuration are unchanged. No boot-logo, firmware or
+persistent programming is exposed. See [control-surface integration](docs/control-surfaces.md)
+for provenance, transport safeguards, startup effects and rollback boundaries;
+[legacy WoW documentation](docs/wow-deck.md) is recovery context, not the current UI.
 
 ## Webcam (Linux receiver preview)
 
@@ -597,6 +645,7 @@ host → what the OS or game sees.
 | `xboxelite` | SB10 `:27185` | `xbox_sink` identity ViGEm | Xbox 360 pad (not SidestickBridge) |
 | `webcam` | MJPEG/1 HTTP `:27180` (pull) | Linux FFmpeg + dedicated v4l2loopback | PortClaim Camera (video only; preview) |
 | Mini keyboard | MK/1 HTTP `:27180` (pull) | In-process media-only uinput / SendInput | Six allowlisted media taps; no ordinary typing |
+| AJAZZ AKP03E rev.2 | CS/1 HTTP `:27180` input + typed output | OpenDeck provider relay | User-configured OpenDeck actions; no PortClaim mapping engine |
 
 ### Example — T.A320 + SidestickBridge + Starfield
 
@@ -655,19 +704,20 @@ flowchart LR
 | PCM | `hub/audio.py` | AU10 | `mic_sink` → VB-CABLE or PipeWire `portclaim_mic` |
 | UVC camera | `hub/webcam.py`, `hub/v4l2_capture.py` | Authenticated MJPEG/1 HTTP pull | Linux-only dedicated V4L2 loopback |
 | MINI media keyboard | `hub/minikey_control.py`, `hub/minikey_backend.py` | Authenticated MK/1 HTTP pull; private lease | Linux media-only uinput / Windows SendInput |
+| SDK control surface (unqualified preview) | `hub/control_surface_control.py`, `hub/control_surface_worker.py` | Authenticated CS/1 input + owner-bound typed LCD/brightness output | OpenDeck device-provider relay; legacy media/observer fallback |
 
 Today’s HID names: `ta320`, `xboxelite`, `generic`. `generic` is a
 fallback stick, not a license to skip `matches()`.
 
 A new *kind* needs its own bounded protocol contract. For new UDP kinds, use a
 new `proto/` magic and port rather than overload TP10 / SB10 / AU10. Webcam is the
-exception to the UDP transport pattern, alongside MK/1 media: private leases on
+exception to the UDP transport pattern, alongside MK/1 media and CS/1 surfaces: private leases on
 the authenticated control HTTP port; no image fragmentation in HID packets.
 
 ### Checklist
 
 1. **Hub capture** — new `Adapter` or a dedicated hub module. `GET /v1/devices` must list it.
-2. **Claim** — `CLAIMABLE` in `hub/server.py`. Names in `ADAPTERS` are already claimable; `mic`, `magictrackpad` and opt-in `webcam` are extras. Webcam and mini-keyboard media have separate lease lifecycles, never startup capture threads. MINI uses `/v1/minikey/claim` from its explicit mapper, not the generic UDP claim route.
+2. **Claim** — `CLAIMABLE` in `hub/server.py`. Names in `ADAPTERS` are already claimable; `mic`, `magictrackpad` and opt-in `webcam` are extras. Webcam and mini-keyboard media have separate lease lifecycles, never startup capture threads. MINI uses `/v1/minikey/claim` from its explicit mapper, not the generic UDP claim route. SDK surfaces similarly use `/v1/control-surfaces/claim`; AKP03E preview capture requires the separately installed pinned runtime and explicit selection.
 3. **Transport** — UDP adapters use `DEFAULT_PORTS` in `client/common/claims.py` and constants in `proto/`. Webcam instead uses the existing HTTP port and must stay out of bulk `CONNECT`/UDP ports.
 4. **Udev** — vid/pid stay-powered + `SYSTEMD_WANTS=usb-loom-hub.service` in `deploy/99-usb-loom.rules`. `deploy/install.sh` must install any new `hub/*.py` / `proto/*.py`.
 5. **Sink or sidecar** — in-process in `client/ui.py`'s `_ensure_sinks`, or an external mapper via env (`USB_LOOM_SIDESTICK`). Do not share one ViGEm window across two adapters.
@@ -687,6 +737,7 @@ The pane matches the job, not a generic form.
 | Identity pad | Xbox Elite | Claim + sink health. No second mapper. |
 | Audio | USB mic | Inject target, level, optional monitor. Not a DAW. |
 | Camera | UVC webcam | Explicit Start/Stop, resolution, written-frame status; no recording. |
+| Control surface | StreamDock / AJAZZ | Connect/Disconnect and status only; exact unique AKP03E Preview transport to OpenDeck, startup LCD clearing, no mapping or persistent programming. |
 
 New devices pick the shape matching their capture and privacy contract.
 
@@ -765,6 +816,20 @@ OS-chrome swipes (Mission Control, desktop switch) are still mostly off.
 | `proto/minikey.py`, `proto/minikey_media.py` | Strict profiles/report buffers and bounded MK/1 media framing |
 | `client/common/minikey_receiver.py`, `client/{linux,windows}/minikey.py` | Explicit media stream and dedicated allowlisted platform sinks |
 | `docs/minikey.md` | MINI protocol/evidence, deployment, journal recovery, tests and remaining acceptance gates |
+| `proto/control_surface.py` | SDK-derived templates, strict local profiles, CS/1 events and receiver action routing |
+| `hub/control_surface.py`, `hub/control_surface_control.py` | Cached candidate identification, explicit preview availability and owner-bound surface leases |
+| `hub/control_surface_worker.py` | SDK-shaped callbacks / model-specific pull, bounded private JSON IPC and isolated fake/opt-in SDK capture lifecycle |
+| `hub/control_surface_akp03e.py` | AKP03E rev.2 strict raw decoder shared by native input/fixtures; exact-binding fake lifecycle for tests |
+| `hub/control_surface_sdk.py` | Child-only pinned native SDK bridge, exact vendor binding, normal startup and keep-alive |
+| `client/surface_connection_ui.py` | Connect-only AJAZZ panel; asynchronous exact-device preflight, no mapping widgets |
+| `client/control_surface_ui.py`, `client/common/control_surface*.py` | Authenticated client and retained legacy observer/mapping recovery code (not mounted in the receiver) |
+| `client/common/opendeck.py`, `client/linux/opendeck_provider.py` | Same-user explicit activation and two-way OpenDeck provider; no action engine |
+| `integrations/opendeck/`, `tools/install_opendeck.py`, `docs/opendeck.md` | Optional provider assets, inert installer and mapping/transport boundary |
+| `integrations/omarchy/opendeck_dial_control.py`, `tools/install_opendeck_dials.py`, `docs/omarchy-dials.md` | Optional native Omarchy dial commands and bounded Sunshine software dimming; no profile/hardware activation |
+| `docs/control-surfaces.md`, `docs/streamdock-sdk-*`, `docs/ajazz-akp03e-sdk-*` | Preview operation/limits and separately pinned source/runtime provenance |
+| `client/wow_ui.py`, `client/common/wow*.py` | Clickable WoW board, scoped saved-macro catalog, owned addon export and isolated local CASC extraction |
+| `client/linux/wow_input.py`, `client/linux/wow_voice.py` | Foreground-checked fixed function keys and owned private-draft Voxtype lifecycle |
+| `integrations/wow/PortClaimDeck/`, `docs/wow-deck.md` | Optional public WoW companion, Apply/reload contract and voice/icon setup (no private game data or models) |
 | `docs/storage.md` | Storage policy, restricted SSH prerequisites, filesystem caveats and gates |
 | Adding a device | This README section + the matching capture module |
 | `client/linux/` | Native touchpad, PipeWire, uinput factories, tray/signal lifecycle |

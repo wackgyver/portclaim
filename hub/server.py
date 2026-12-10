@@ -29,6 +29,7 @@ import audio as audio_hub  # noqa: E402
 import bluetooth_control as bluetooth_hub  # noqa: E402
 import minikey as minikey_hub  # noqa: E402
 import minikey_control  # noqa: E402
+import control_surface_control as surface_control  # noqa: E402
 import trackpad as trackpad_hub  # noqa: E402
 import webcam as webcam_hub  # noqa: E402
 from hid import (  # noqa: E402
@@ -119,6 +120,7 @@ class Registry:
 REG = Registry()
 BLUETOOTH = bluetooth_hub.BluetoothService(enabled=os.environ.get("USB_LOOM_BLUETOOTH_ENABLED") == "1")
 MINIKEY = minikey_control.Service(enabled=os.environ.get("USB_LOOM_MINIKEY_ENABLED") == "1")
+SURFACES = surface_control.Service()  # Construction never loads SDKs or opens devices.
 
 
 def inventory() -> list[dict]:
@@ -155,6 +157,16 @@ def inventory() -> list[dict]:
                      'vid':'1189', 'pid':'8890', 'connection_id':mini['connection_id'],
                      'adapters':['minikey'] if MINIKEY.enabled else [],
                      'requires_explicit_mapper':True})
+    try:
+        for surface in SURFACES.backend.snapshot():
+            rows.append({'kind': 'control-surface', 'name': surface['product'],
+                         'vid': surface['vid'], 'pid': surface['pid'],
+                         'connection_id': surface['connection_id'], 'model': surface['model'],
+                         'adapters': ['control_surface'], 'requires_explicit_mapper': True,
+                         'qualified': surface['qualified']})
+    except (OSError, ValueError):
+        rows.append({'kind': 'control-surface', 'name': 'Surface inventory unavailable',
+                     'adapters': [], 'available': False})
     rows.extend(audio_hub.inventory())
     for row in webcam_hub.inventory():
         row["camera_enabled"] = REG.camera.enabled
@@ -166,7 +178,7 @@ def inventory() -> list[dict]:
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
-        if getattr(self, "path", "").startswith(("/v1/devices/webcam", "/v1/bluetooth", "/v1/minikey")):
+        if getattr(self, "path", "").startswith(("/v1/devices/webcam", "/v1/bluetooth", "/v1/minikey", "/v1/control-surfaces")):
             # Never log sensitive URLs, session/lease headers or private payloads.
             sys.stderr.write("hub: private control request completed\n")
         else:
@@ -189,18 +201,22 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if self.headers.get("Transfer-Encoding") or length < 0 or length > 65536:
             raise ValueError("invalid control request length")
+        if self.path.startswith('/v1/control-surfaces/') and length > (
+                surface_control.wire.MAX_OUTPUT if self.path in ('/v1/control-surfaces/claim',
+                                                                 '/v1/control-surfaces/output') else 4096):
+            raise ValueError('Surface control request too large')
         if length == 0:
             return {}
         self.connection.settimeout(3)
         raw = self.rfile.read(length)
-        if self.path.startswith('/v1/minikey/'):
+        if self.path.startswith(('/v1/minikey/', '/v1/control-surfaces/')):
             if len(raw) != length:
-                raise ValueError('Truncated mini-keyboard request')
+                raise ValueError('Truncated private control request')
             def unique(pairs):
                 result = {}
                 for key, value in pairs:
                     if key in result:
-                        raise ValueError('Duplicate mini-keyboard JSON field')
+                        raise ValueError('Duplicate private control JSON field')
                     result[key] = value
                 return result
             body = json.loads(raw.decode('utf-8') or '{}', object_pairs_hook=unique)
@@ -236,6 +252,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, MINIKEY.snapshot())
             except (OSError, ValueError):
                 return self._json(503, {"error": "mini-keyboard inventory unavailable"})
+        if path in ('/v1/control-surfaces', '/v1/control-surfaces/stream'):
+            if self.path != path:
+                return self._json(400, {'error': 'Surface parameters belong in headers/body, not URLs'})
+            if path.endswith('/stream'):
+                return self._surface_stream()
+            try:
+                return self._json(200, SURFACES.snapshot())
+            except (OSError, ValueError):
+                return self._json(503, {'error': 'Control-surface inventory unavailable'})
         if path == "/v1/health":
             return self._json(200, {"ok": True, "role": "hub"})
         if path == "/v1/devices/magictrackpad/descriptor":
@@ -246,7 +271,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/devices":
             # Feature metadata is independent of physical presence and claims.
             # This does not inspect live reports or authorize a MINI operation.
-            capabilities = {"minikey": {"schema": 2, "enabled": bool(MINIKEY.enabled)}}
+            surface_enabled = SURFACES.backend.available is True and SURFACES.failure is None
+            capabilities = {"minikey": {"schema": 2, "enabled": bool(MINIKEY.enabled)},
+                            "control_surface": {"schema": 1, "enabled": surface_enabled,
+                                                "qualification_required": not surface_enabled,
+                                                "preview": surface_enabled}}
             return self._json(200, {"devices": inventory(), "capabilities": capabilities, **REG.snapshot()})
         if path == "/v1/routes":
             return self._json(200, REG.snapshot())
@@ -354,12 +383,82 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
 
+    def _surface_stream(self) -> None:
+        from collections import deque
+        wire = surface_control.wire
+        started = False
+        self.close_connection = True
+        self.connection.settimeout(1)
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        try:
+            owner = surface_control.owner(self.headers.get(wire.SESSION_HEADER, ''), self.client_address[0])
+            token = self.headers.get(wire.LEASE_HEADER, '')
+            with SURFACES.stream(owner, token) as (model, capture):
+                self.send_response(200)
+                self.send_header('Content-Type', wire.CONTENT_TYPE)
+                self.send_header('Cache-Control', 'no-store, private')
+                self.send_header('Connection', 'close')
+                self.send_header('X-Accel-Buffering', 'no')
+                self.end_headers()
+                started = True
+                sequence = 1
+                self.wfile.write(wire.encode(model, sequence, int(time.monotonic() * 1000)))
+                self.wfile.flush()
+                SURFACES.touch(owner, token)
+                last_frame = time.monotonic()
+                recent = deque()
+                # The explicit connection lasts until release, peer loss or a
+                # bounded liveness failure, not an arbitrary one-hour timer.
+                while SURFACES.alive(owner, token):
+                    events = capture.read(.25)
+                    if not isinstance(events, (list, tuple)) or len(events) > 64:
+                        raise ValueError('Invalid/oversized surface batch')
+                    if not events and time.monotonic() - last_frame < .25:
+                        continue
+                    for event, captured_at in events or [(None, None)]:
+                        if not SURFACES.alive(owner, token):
+                            break
+                        now = time.monotonic()
+                        if events:
+                            if (event is None or type(captured_at) not in (int, float)
+                                    or not 0 <= captured_at < 2**53
+                                    or not -.1 <= now - captured_at <= .5):
+                                raise ValueError('Stale surface batch; refusing catch-up')
+                            while recent and now - recent[0] > 1:
+                                recent.popleft()
+                            if len(recent) >= 120:
+                                raise ValueError('Surface event rate limit')
+                            recent.append(now)
+                        sequence += 1
+                        self.wfile.write(wire.encode(model, sequence, int(now * 1000), event))
+                        self.wfile.flush()
+                        last_frame = now
+                        SURFACES.touch(owner, token)
+        except (OSError, ValueError, RuntimeError, TypeError):
+            if not started:
+                try:
+                    self._json(503, {'error': 'Surface stream unavailable; inspect target, lease and qualification'})
+                except OSError:
+                    pass
+
     def do_POST(self) -> None:
         if not self._auth():
             return self._json(401, {"error": "token"})
         path = urlparse(self.path).path.rstrip("/")
         try:
             body = self._read_body()
+            if path.startswith('/v1/control-surfaces/'):
+                if self.path != path:
+                    return self._json(400, {'error': 'Surface parameters belong in headers/body, not URLs'})
+                owner = surface_control.owner(self.headers.get(surface_control.wire.SESSION_HEADER, ''),
+                                              self.client_address[0])
+                if path == '/v1/control-surfaces/claim':
+                    return self._json(200, SURFACES.claim(owner, body))
+                if path == '/v1/control-surfaces/output':
+                    return self._json(200, SURFACES.output(owner, body))
+                if path == '/v1/control-surfaces/release':
+                    return self._json(200, SURFACES.release(owner, body))
+                return self._json(404, {'error': 'Unknown control-surface operation'})
             if path.startswith('/v1/minikey/'):
                 if self.path != path:
                     return self._json(400, {'error':'Mini-keyboard parameters belong in headers/body'})
@@ -389,7 +488,8 @@ class Handler(BaseHTTPRequestHandler):
                 REG.release(adapter, lease=self.headers.get(webcam_hub.mjpeg.LEASE_HEADER, ""),
                             peer=self.client_address[0])
                 return self._json(200, {"released": adapter})
-        except (webcam_hub.CameraError, bluetooth_hub.BluetoothError, minikey_control.MiniKeyControlError) as exc:
+        except (webcam_hub.CameraError, bluetooth_hub.BluetoothError, minikey_control.MiniKeyControlError,
+                surface_control.Error) as exc:
             return self._json(exc.status, {"error": str(exc)})
         except OSError:
             return self._json(503, {"error": "Device operation unavailable; inspect target and permissions"})

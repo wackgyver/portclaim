@@ -1,0 +1,11 @@
+{
+  "Name": "PortClaim device relay — Preview",
+  "Author": "PortClaim",
+  "Version": "0.1.0",
+  "Description": "Explicit two-way relay for a hub-attached AJAZZ AKP03E revision 2. Configure actions in OpenDeck; connect and stop in PortClaim.",
+  "Icon": "icon",
+  "Actions": [],
+  "OS": [{"Platform": "linux"}],
+  "CodePathLin": "run",
+  "DeviceNamespace": "pc"
+}

@@ -20,7 +20,7 @@ class ImportBoundaryTests(unittest.TestCase):
 import importlib, importlib.abc, pkgutil, sys
 class Deny(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, *args):
-        if fullname.split('.')[0] in {'ctypes', 'tkinter', 'evdev', 'libevdev', 'vgamepad', 'gi', 'pystray'} or fullname.startswith(('client.windows', 'client.linux')):
+        if fullname.split('.')[0] in {'ctypes', 'tkinter', 'evdev', 'libevdev', 'vgamepad', 'gi', 'pystray', 'StreamDock', 'ajazz_akp03e', 'pyudev', 'hid', 'usb'} or fullname.startswith(('client.windows', 'client.linux')):
             raise AssertionError('Forbidden common dependency: ' + fullname)
 sys.meta_path.insert(0, Deny())
 import client.common
@@ -48,6 +48,45 @@ with tempfile.TemporaryDirectory() as d:
     info = json.loads(report.read_text())
     assert not info['driver_imported'] and info['ui_imported']
     assert not info['linux_backend_imported' if sys.platform == 'win32' else 'windows_backend_imported']
+''')
+
+    def test_surface_editor_import_and_client_construction_are_inert(self):
+        self.probe('''
+import importlib.abc, socket, ssl, subprocess, sys, tkinter, urllib.request
+class Deny(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, *args):
+        if fullname.split('.')[0] in {'StreamDock', 'ajazz_akp03e', 'pyudev', 'hid', 'usb', 'evdev', 'libevdev', 'vgamepad', 'gi'} or fullname.startswith(('client.windows', 'client.linux', 'hub.')):
+            raise AssertionError('Surface imported a native/backend dependency: ' + fullname)
+def denied(*args, **kwargs):
+    raise AssertionError('Surface import/constructor performed I/O')
+sys.meta_path.insert(0, Deny())
+socket.socket = subprocess.Popen = tkinter.Tk = urllib.request.urlopen = denied
+import client.control_surface_ui
+import client.surface_connection_ui
+from client.common.control_surface import SurfaceClient
+SurfaceClient('http://127.0.0.1:9', 'public-fixture-token')
+assert not any(name.startswith('StreamDock') for name in sys.modules)
+''')
+
+    def test_hub_surface_imports_have_no_native_sdk_or_transport_io(self):
+        self.probe('''
+import importlib.abc, os, socket, ssl, subprocess, sys
+class Deny(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, *args):
+        if fullname.split('.')[0] in {'StreamDock', 'ajazz_akp03e', 'hid', 'usb', 'pyudev', 'PIL', 'ctypes'}:
+            raise AssertionError('Hub surface imported a native dependency: ' + fullname)
+def denied(*args, **kwargs):
+    raise AssertionError('Hub surface import/qualification performed I/O')
+sys.meta_path.insert(0, Deny())
+os.open = socket.socket = subprocess.Popen = denied
+from hub import control_surface, control_surface_control, control_surface_worker, control_surface_akp03e
+for model in control_surface.wire.MODELS:
+    try: control_surface_worker.WorkerCapture(model)
+    except control_surface_worker.QualificationRequired: pass
+    else: raise AssertionError('Unqualified model opened')
+try: control_surface_akp03e.blocked_transport_factory(allow_native=True)
+except control_surface_akp03e.QualificationRequired: pass
+else: raise AssertionError('Unqualified transport opened')
 ''')
 
     def test_original_entrypoint_help_commands(self):

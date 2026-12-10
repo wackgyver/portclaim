@@ -66,6 +66,16 @@ def source_files(root):
             if path.is_symlink():
                 raise ValueError(f"refusing symlinked source: {relative}")
             result[str(Path("src") / relative)] = path.read_bytes()
+    for name in ('PortClaimDeck.toc', 'PortClaimDeck.lua'):
+        path = root / 'integrations/wow/PortClaimDeck' / name
+        if path.is_symlink():
+            raise ValueError('refusing symlinked WoW companion source')
+        result[f'src/integrations/wow/PortClaimDeck/{name}'] = path.read_bytes()
+    for name in ('streamdock-sdk-LICENSE.txt', 'ajazz-akp03e-sdk-LICENSE.txt'):
+        path = root / 'docs' / name
+        if path.is_symlink():
+            raise ValueError('refusing symlinked SDK attribution notice')
+        result[f'src/docs/{name}'] = path.read_bytes()
     for name in ("virtmic.py", "portclaim.py"):
         result[f"helpers/{name}"] = (root / "deploy/linux" / name).read_bytes()
     for name in ("portclaim.service.in", "portclaim.desktop.in", "requirements.txt", "requirements-tray.txt",

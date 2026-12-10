@@ -27,7 +27,23 @@ class PackageTests(unittest.TestCase):
                                  'client/minikey_ui.py', 'client/common/minikey.py',
                                  'client/common/minikey_receiver.py', 'client/linux/minikey.py',
                                  'proto/minikey.py', 'proto/minikey_media.py', 'docs/minikey.md',
-                                 'client/bluetooth_ui.py', 'client/common/bluetooth.py', 'docs/bluetooth.md'):
+                                 'client/bluetooth_ui.py', 'client/common/bluetooth.py', 'docs/bluetooth.md',
+                                 'client/control_surface_ui.py', 'client/surface_connection_ui.py',
+                                 'client/common/control_surface.py',
+                                 'client/common/control_surface_receiver.py', 'proto/control_surface.py',
+                                 'docs/control-surfaces.md', 'docs/streamdock-sdk-source.json',
+                                 'docs/streamdock-sdk-LICENSE.txt', 'docs/ajazz-akp03e-sdk-source.json',
+                                 'docs/ajazz-akp03e-sdk-LICENSE.txt',
+                                 'client/linux/wow_keyboard.py', 'client/linux/wow_voice.py',
+                                 'integrations/wow/PortClaimDeck/PortClaimDeck.lua',
+                                 'integrations/wow/PortClaimDeck/PortClaimDeck.toc',
+                                 'integrations/omarchy/portclaim-wow.xkb', 'docs/wow-deck.md',
+                                 'client/common/opendeck.py', 'client/linux/opendeck_provider.py',
+                                 'tools/install_opendeck.py', 'integrations/opendeck/manifest.json',
+                                 'integrations/opendeck/icon.svg', 'integrations/opendeck/requirements.txt',
+                                 'docs/opendeck.md', 'docs/omarchy-dials.md',
+                                 'tools/install_opendeck_dials.py',
+                                 'integrations/omarchy/opendeck_dial_control.py'):
                     self.assertIn('portclaim-linux/' + expected, names)
                 self.assertFalse(any('/windows/' in n or n.endswith('.dll') or '/test_' in n for n in names))
                 self.assertFalse(any('/hub/' in n or n.endswith('/storage-unmount-command') for n in names),

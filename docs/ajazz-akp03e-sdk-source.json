@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/tomekceszke/ajazz-akp03e",
+  "revision": "5db8e47ec492c7d46bdfb8399ba6d8910f88eb68",
+  "license": "MIT",
+  "purpose": "Community Device SDK reference for akp03e_v2 (0300:3002); adapted input/model facts and separately provisioned pinned SDK-backed preview runtime. Not vendor certification, a bundled SDK/native dependency manifest, or comprehensive physical qualification",
+  "files": {
+    "LICENSE": {
+      "bytes": 1069,
+      "sha256": "eec70296a9c30083f18f5d13628ec0abc49a4ca66c33d5d327dccd8016c19bba"
+    },
+    "README.md": {
+      "bytes": 6366,
+      "sha256": "13195dd2a86a4aeec2b91f9f6c110d42e964ddf67827a31cc9ce0b6f3904d0eb"
+    },
+    "pyproject.toml": {
+      "bytes": 1518,
+      "sha256": "51067c94cb4f2ad7d081b2891ba827eeb3969c67ca4f45643f5b276b9c2a733f"
+    },
+    "src/ajazz_akp03e/_constants.py": {
+      "bytes": 1604,
+      "sha256": "0ff46947f7a20c2f6f592bb8e5ec9b9de58ff835889f30034a4cb4e995050fb1"
+    },
+    "src/ajazz_akp03e/_transport.py": {
+      "bytes": 4518,
+      "sha256": "20498913947bac597d566ec27c8119a94686bcbd53a3d82e10f4bee38f76fe33"
+    },
+    "src/ajazz_akp03e/_device.py": {
+      "bytes": 12396,
+      "sha256": "e8a752d62194f7bd9485ae032835f65cc33f8cf8e4a5a735ecb4f4e5379d90d4"
+    },
+    "src/ajazz_akp03e/_protocol.py": {
+      "bytes": 3737,
+      "sha256": "1f7102e1e6265bd37765c8b23ac211a904da17c5eaab783459d0228895876be9"
+    },
+    "src/ajazz_akp03e/_events.py": {
+      "bytes": 4013,
+      "sha256": "b07e42cb1722505ba43221d0651d8d5a894cda83ba1312318200459936588d29"
+    }
+  }
+}

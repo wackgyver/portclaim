@@ -1,0 +1,37 @@
+PortClaim AKP03E input adapter and model-table reference attribution
+
+Input mappings and decoder structure adapted from the community Python Device SDK:
+https://github.com/tomekceszke/ajazz-akp03e
+Revision: 5db8e47ec492c7d46bdfb8399ba6d8910f88eb68
+
+Receiver packages include source-derived input/model facts, not the SDK, hidapi
+or native dependencies. The retained pure decoder/fake transport is input-only.
+An explicitly enabled hub capture child separately loads the pinned SDK runtime,
+uses its initialization, parser, keep-alive and reviewed volatile LCD/brightness
+outputs, and gates raw reports before SDK parsing. Exact interface selection
+replaces automatic discovery; callback pools and reconnects are not enabled.
+Runtime dependencies must retain their own notices in the separately provisioned
+runtime. This notice is not hardware qualification or a complete runtime license
+manifest.
+
+MIT License
+
+Copyright (c) 2026 Tomek Ceszke
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

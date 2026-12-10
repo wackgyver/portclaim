@@ -21,12 +21,20 @@ for name, checksum in marker["files"].items():
 
 binaries = [(str(vendor / name), str(Path(name).parent))
             for name in marker["files"] if name.endswith(".dll")]
-datas = [(str(vendor / "vgamepad.LICENSE"), "licenses")]
+datas = [(str(vendor / "vgamepad.LICENSE"), "licenses"),
+         (str(root / "docs/streamdock-sdk-LICENSE.txt"), "licenses"),
+         (str(root / "docs/ajazz-akp03e-sdk-LICENSE.txt"), "licenses"),
+         (str(root / "integrations/wow/PortClaimDeck/PortClaimDeck.toc"), "integrations/wow/PortClaimDeck"),
+         (str(root / "integrations/wow/PortClaimDeck/PortClaimDeck.lua"), "integrations/wow/PortClaimDeck")]
 hidden = [
     "client.windows.audio", "client.windows.wasapi_out", "client.windows.input",
     "client.windows.gamepad", "client.windows.desktop", "client.windows.sidecar",
     "client.windows.minikey", "client.common.minikey_receiver", "client.minikey_ui", "proto.minikey_media",
     "client.common.legacy_receiver", "client.common.legacy_gestures",
+    "client.surface_connection_ui", "client.common.opendeck",
+    "client.control_surface_ui", "client.common.control_surface", "client.wow_ui", "client.common.wow",
+    "client.common.wow_session", "client.common.wow_icons",
+    "client.common.control_surface_receiver", "proto.control_surface",
     "vgamepad", "vgamepad.win.virtual_gamepad", "vgamepad.win.vigem_client", "vgamepad.win.vigem_commons",
 ]
 a = Analysis(

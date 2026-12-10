@@ -33,6 +33,7 @@ SUPPORTED = (
     ("mic", "Microphone"),
     ("webcam", "Webcam"),
     ("minikey", "MINI keyboard"),
+    ("control_surface", "StreamDock / AJAZZ"),
 )
 
 
@@ -42,16 +43,22 @@ def device_controls(payload: dict | None) -> tuple[list[str], dict]:
     payload = payload if online else {}
     devices = payload.get("devices") or []
     present = {name for row in devices for name in row.get("adapters") or []}
+    surface_inventory_failed = any(row.get("kind") == "control-surface" and row.get("available") is False
+                                   for row in devices)
     mini_present = any(str(row.get("vid", "")).lower() == "1189" and
                        str(row.get("pid", "")).lower() == "8890" for row in devices)
     capabilities = payload.get("capabilities")
     mini = capabilities.get("minikey") if isinstance(capabilities, dict) else None
     mini = mini if isinstance(mini, dict) else {}
+    surface = capabilities.get("control_surface") if isinstance(capabilities, dict) else None
+    surface = surface if isinstance(surface, dict) else {}
     routes = payload.get("routes") or {}
     labels, meta = [], {}
     for adapter, title in SUPPORTED:
         on_hub = (mini_present if adapter == "minikey" else adapter in present) if online else None
-        claimed = adapter in routes if adapter != "minikey" else False
+        if adapter == "control_surface" and surface_inventory_failed:
+            on_hub = None
+        claimed = adapter in routes if adapter not in {"minikey", "control_surface"} else False
         if not online:
             suffix = "unknown — hub offline"
         elif adapter == "minikey":
@@ -64,6 +71,18 @@ def device_controls(payload: dict | None) -> tuple[list[str], dict]:
             else:
                 availability = "hub capability unknown"
             suffix = ("present" if on_hub else "not on hub") + " — " + availability
+        elif adapter == "control_surface":
+            if type(surface.get("schema")) is not int or surface["schema"] != 1:
+                availability = "hub update required"
+            elif surface.get("qualification_required") is True:
+                availability = "connection unavailable"
+            elif surface.get("enabled") is True and surface.get("qualification_required") is False:
+                availability = "preview" if surface.get("preview") is True else "ready"
+            else:
+                availability = "unavailable on hub"
+            presence = ("inventory unavailable" if surface_inventory_failed else
+                        "candidate present" if on_hub else "no recognized candidate")
+            suffix = presence + " — " + availability
         elif on_hub:
             suffix = "claimed" if claimed else "not claimed"
         else:
@@ -74,7 +93,11 @@ def device_controls(payload: dict | None) -> tuple[list[str], dict]:
                        "online": online, "status": suffix,
                        "available": bool(online and on_hub and type(mini.get("schema")) is int
                                          and mini["schema"] >= 2 and mini.get("enabled") is True)
-                                    if adapter == "minikey" else bool(online and on_hub)}
+                                    if adapter == "minikey" else
+                                    bool(online and on_hub and type(surface.get("schema")) is int
+                                         and surface["schema"] == 1 and surface.get("enabled") is True
+                                         and surface.get("qualification_required") is False)
+                                    if adapter == "control_surface" else bool(online and on_hub)}
     return labels, meta
 
 class ReceiverApp(LegacyControlsMixin):
@@ -92,6 +115,8 @@ class ReceiverApp(LegacyControlsMixin):
         self.minikey_window = None  # Optional standalone host; no startup operation.
         self.minikey_editor = None  # Embedded editor is built lazily, without I/O.
         self._minikey_opened = False
+        self.surface_editor = None
+        self._surface_opened = False
         platforms.desktop_backend().prepare_app()
         self.root = tk.Tk()
         self.root.title("PortClaim")
@@ -190,7 +215,7 @@ class ReceiverApp(LegacyControlsMixin):
         tools.pack(fill="x", padx=16, pady=4)
         ttk.Button(tools, text="Storage (read-only)", command=self._open_storage).pack(side="left", padx=(0, 8))
         ttk.Button(tools, text="Hub Bluetooth", command=self._open_bluetooth).pack(side="left", padx=8)
-        self.minikey_quick_stop = ttk.Button(tools, text="Stop MINI media", command=self._stop_minikey_media, state="disabled")
+        self.minikey_quick_stop = ttk.Button(tools, text="Stop deck input", command=self._stop_deck_input, state="disabled")
         self.minikey_quick_stop.pack(side="left", padx=8)
         if sys.platform == "linux":
             ttk.Button(tools, text="Hide to tray", command=self._hide_window).pack(side="right")
@@ -209,11 +234,12 @@ class ReceiverApp(LegacyControlsMixin):
         ttk.Label(bar, text="Hub").grid(row=0, column=0, sticky="w")
         self.hub_var = tk.StringVar(value=self.hub)
         self.hub_var.trace_add("write", self._minikey_hub_changed)
+        self.hub_var.trace_add("write", self._surface_hub_changed)
         ttk.Entry(bar, textvariable=self.hub_var, width=36).grid(row=0, column=1, sticky="ew", padx=8)
         ttk.Label(bar, text="Dest").grid(row=0, column=2, sticky="w")
         self.dest_var = tk.StringVar(value=self.dest_host)
         ttk.Entry(bar, textvariable=self.dest_var, width=16).grid(row=0, column=3, sticky="ew", padx=8)
-        self.connect_btn = ttk.Button(bar, text="Connect", command=self._toggle_connect)
+        self.connect_btn = ttk.Button(bar, text="Toggle input routes", command=self._toggle_connect)
         self.connect_btn.grid(row=0, column=4, padx=8)
         bar.columnconfigure(1, weight=1)
 
@@ -237,6 +263,7 @@ class ReceiverApp(LegacyControlsMixin):
         self._build_mic_pane()
         self._build_webcam_pane()
         self._build_minikey_pane()
+        self._build_surface_pane()
 
         self.status = ttk.Label(self.root, text="Idle.", style="Muted.TLabel")
         self.status.pack(fill="x", padx=16, pady=(0, 12))
@@ -305,11 +332,63 @@ class ReceiverApp(LegacyControlsMixin):
             self.minikey_editor = None
         self.minikey_open.configure(state="normal")
         self.minikey_close.configure(state="disabled")
-        self.minikey_quick_stop.configure(state="disabled")
+        self._update_deck_stop()
 
     def _stop_minikey_media(self) -> None:
         if self.minikey_editor is not None:
             self.minikey_editor._stop_media()
+
+    def _surface_hub_changed(self, *_args) -> None:
+        editor = getattr(self, "surface_editor", None)
+        if editor is not None:
+            editor.set_receiver_hub(self._minikey_current_hub())
+
+    def _build_surface_pane(self) -> None:
+        pane = ttk.Frame(self.pane_host)
+        self.panes["control_surface"] = pane
+        self.surface_host = ttk.Frame(pane)
+        self.surface_host.pack(fill="both", expand=True)
+
+    def _open_surface_editor(self) -> None:
+        from client.surface_connection_ui import SurfaceConnection
+        if getattr(self, "surface_editor", None) is not None:
+            self._surface_hub_changed()
+            return
+        self.surface_editor = SurfaceConnection(self.surface_host, self._minikey_current_hub())
+        self.surface_editor.window.pack(fill="both", expand=True)
+        self._surface_opened = True
+        self._update_deck_stop()
+        # The broad inventory is advisory, not the connection's lifetime owner.
+        # Connect performs fresh exact-target checks; the relay supervises liveness.
+
+    def _close_surface_editor(self) -> None:
+        if getattr(self, "surface_editor", None) is not None:
+            self.surface_editor.close()
+            self.surface_editor = None
+        self._surface_opened = False
+        self._update_deck_stop()
+
+    def _stop_surface(self) -> None:
+        if getattr(self, "surface_editor", None) is not None:
+            self.surface_editor.stop()
+
+    def _stop_deck_input(self) -> None:
+        failed = False
+        for stop in (self._stop_minikey_media, self._stop_surface):
+            try:
+                stop()
+            except Exception:
+                failed = True  # One editor must not prevent the other's Stop.
+        if failed:
+            message = "Deck Stop incomplete; inspect each editor's cleanup status."
+            if getattr(self, "status", None) is not None:
+                self.status.configure(text=message)
+            else:
+                print(message, file=sys.stderr)
+
+    def _update_deck_stop(self) -> None:
+        opened = any(getattr(self, name, None) is not None for name in ("minikey_editor", "surface_editor"))
+        self.minikey_quick_stop.configure(state="normal" if opened else "disabled")
 
     def _group(self, parent: ttk.Frame, title: str) -> ttk.Frame:
         box = ttk.Frame(parent, style="Panel.TFrame")
@@ -530,7 +609,9 @@ class ReceiverApp(LegacyControlsMixin):
         meta = getattr(self, "_device_meta", {}).get(self.device_var.get()) or {}
         if adapter == "minikey" and not self._minikey_opened:
             self._open_minikey_editor()
-        if adapter in {"minikey", "webcam"}:
+        if adapter == "control_surface" and not getattr(self, "_surface_opened", False):
+            self._open_surface_editor()
+        if adapter in {"minikey", "webcam", "control_surface"}:
             self.claim_btn.pack_forget()  # These panes own explicit, non-UDP activation.
         else:
             self.claim_btn.pack(side="left", padx=8)
@@ -606,8 +687,8 @@ class ReceiverApp(LegacyControlsMixin):
 
     def _claim_selected(self) -> None:
         adapter = self._selected_adapter()
-        if not adapter or adapter == "minikey":
-            return  # MINI never enters generic claim dispatch, including direct calls.
+        if not adapter or adapter in {"minikey", "control_surface"}:
+            return  # Deck controls never enter generic UDP claim dispatch.
         if adapter == "webcam":
             self._start_camera()  # Never route camera activation through the generic UDP claim path.
             return
@@ -704,20 +785,27 @@ class ReceiverApp(LegacyControlsMixin):
             self.root.mainloop()
         finally:
             try:
-                for editor in (getattr(self, "minikey_editor", None), getattr(self, "minikey_window", None)):
+                for editor in (getattr(self, "minikey_editor", None), getattr(self, "minikey_window", None),
+                               getattr(self, "surface_editor", None)):
                     if editor is not None:
                         try:
                             editor.close()
                         except Exception as exc:
                             # Optional controls must never skip existing stream/storage cleanup.
-                            print(f"Mini-keyboard cleanup failed: {type(exc).__name__}", file=sys.stderr)
+                            print(f"Deck editor cleanup failed: {type(exc).__name__}", file=sys.stderr)
                 try:
                     from client.common.minikey_receiver import shutdown_all
                     media_clean = shutdown_all()
                 except Exception:
                     media_clean = False
+                try:
+                    from client.common.control_surface_receiver import shutdown_all as shutdown_surfaces
+                    surface_clean = shutdown_surfaces()
+                    media_clean = media_clean and surface_clean
+                except Exception:
+                    media_clean = False
                 if not media_clean:
-                    print("Mini-keyboard local input cleanup incomplete; do not assume keys are released.", file=sys.stderr)
+                    print("Deck local input cleanup incomplete; do not assume keys are released.", file=sys.stderr)
                 if getattr(self, "bluetooth_window", None) is not None:
                     self.bluetooth_window.close()
                 if getattr(self, "storage_window", None) is not None:

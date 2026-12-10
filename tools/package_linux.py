@@ -16,11 +16,16 @@ from deploy.linux.install import source_files
 
 def files(root):
     result = {name[4:]: data for name, data in source_files(root).items() if name.startswith('src/')}
-    for name in ('README.md', 'deploy/__init__.py', 'deploy/install-receiver.sh', 'deploy/usb-loom-receiver.env.example'):
+    for name in ('README.md', 'deploy/__init__.py', 'deploy/install-receiver.sh',
+                 'deploy/usb-loom-receiver.env.example', 'docs/streamdock-sdk-source.json',
+                 'docs/ajazz-akp03e-sdk-source.json', 'docs/ajazz-akp03e-runtime.json',
+                 'tools/install_opendeck.py', 'tools/install_opendeck_dials.py',
+                 'integrations/opendeck/manifest.json',
+                 'integrations/opendeck/icon.svg', 'integrations/opendeck/requirements.txt'):
         result[name] = (root / name).read_bytes()
     for folder in ('deploy/linux', 'docs', 'integrations/omarchy'):
         for p in sorted((root / folder).rglob('*')):
-            if p.is_file() and p.suffix in {'.py', '.md', '.txt', '.in', '.lua'} and '__pycache__' not in p.parts:
+            if p.is_file() and p.suffix in {'.py', '.md', '.txt', '.in', '.lua', '.xkb'} and '__pycache__' not in p.parts:
                 if p.is_symlink():
                     raise ValueError(f'refusing symlinked package file: {p}')
                 result[p.relative_to(root).as_posix()] = p.read_bytes()
