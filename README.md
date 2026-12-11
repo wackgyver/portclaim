@@ -96,6 +96,9 @@ See [Mini keyboard](docs/minikey.md).
 Optional AJAZZ control surface: **CS/1 input plus owner-bound LCD/brightness
 output over authenticated HTTP on the same control port**. Explicit Preview
 connection only; OpenDeck owns mappings. See [OpenDeck relay](docs/opendeck.md).
+Optional [PortClaim Controls](docs/opendeck-controls.md) adds drag-and-drop Linux
+microphone/camera stream actions with observed LCD feedback; no profiles or media
+are activated by installation.
 
 Optional webcam: **MJPEG/1 over authenticated HTTP on the same control port**,
 not a new UDP port. Video-only Linux receiver preview, disabled on the hub until
@@ -800,7 +803,7 @@ OS-chrome swipes (Mission Control, desktop switch) are still mostly off.
 | `hub/server.py` | Claim/inventory HTTP |
 | `hub/hid.py` | T.A320 + Xbox Elite + `generic` HID adapters |
 | `hub/trackpad.py` | Magic Trackpad → frame-boundary TP10/N1; descriptor API |
-| `hub/audio.py` | Mic → AU10 |
+| `hub/audio.py`, `hub/microphone.py` | Mic → AU10; bounded capture cleanup and atomic owner/revision-checked stream actions |
 | `hub/webcam.py`, `hub/v4l2_capture.py` | Opt-in UVC discovery, private camera leases and native MJPEG capture |
 | `proto/mjpeg.py`, `client/common/camera.py` | Bounded MJPEG/1 framing and credential-safe HTTP camera client |
 | `client/linux/camera.py`, `client/webcam_sink.py` | Explicit Linux virtual-camera lifecycle and foreground CLI |
@@ -825,6 +828,9 @@ OS-chrome swipes (Mission Control, desktop switch) are still mostly off.
 | `client/control_surface_ui.py`, `client/common/control_surface*.py` | Authenticated client and retained legacy observer/mapping recovery code (not mounted in the receiver) |
 | `client/common/opendeck.py`, `client/linux/opendeck_provider.py` | Same-user explicit activation and two-way OpenDeck provider; no action engine |
 | `integrations/opendeck/`, `tools/install_opendeck.py`, `docs/opendeck.md` | Optional provider assets, inert installer and mapping/transport boundary |
+| `client/linux/opendeck_actions.py`, `integrations/opendeck-actions/`, `tools/install_opendeck_actions.py` | Optional drag-and-drop microphone/camera actions, state icons, inspector and inert installer |
+| `client/linux/media_controls.py`, `client/linux/media_ipc.py`, `client/common/media_control.py` | Receiver-owned media state/actions, same-UID bounded IPC and credential-owning hub HTTP |
+| `client/linux/audio_gate.py`, `docs/opendeck-controls.md` | Microphone injection cut/resume and action semantics, prerequisites, testing and limits |
 | `integrations/omarchy/opendeck_dial_control.py`, `tools/install_opendeck_dials.py`, `docs/omarchy-dials.md` | Optional native Omarchy dial commands and bounded Sunshine software dimming; no profile/hardware activation |
 | `docs/control-surfaces.md`, `docs/streamdock-sdk-*`, `docs/ajazz-akp03e-sdk-*` | Preview operation/limits and separately pinned source/runtime provenance |
 | `client/wow_ui.py`, `client/common/wow*.py` | Clickable WoW board, scoped saved-macro catalog, owned addon export and isolated local CASC extraction |

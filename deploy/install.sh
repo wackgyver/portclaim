@@ -60,7 +60,7 @@ sh "$HERE/cpu-quiet.sh"
 sh "$HERE/fan-quiet.sh"
 
 install -d /usr/local/lib/usb-loom
-install -m 0755 "$ROOT/hub/hid.py" "$ROOT/hub/server.py" "$ROOT/hub/audio.py" "$ROOT/hub/trackpad.py" "$ROOT/hub/webcam.py" "$ROOT/hub/v4l2_capture.py" "$ROOT/hub/storage.py" "$ROOT/hub/storage_unmount.py" /usr/local/lib/usb-loom/
+install -m 0755 "$ROOT/hub/hid.py" "$ROOT/hub/server.py" "$ROOT/hub/audio.py" "$ROOT/hub/microphone.py" "$ROOT/hub/trackpad.py" "$ROOT/hub/webcam.py" "$ROOT/hub/v4l2_capture.py" "$ROOT/hub/storage.py" "$ROOT/hub/storage_unmount.py" /usr/local/lib/usb-loom/
 install -m 0644 "$ROOT/hub/bluetooth_control.py" "$ROOT/hub/bluetooth_bluez.py" /usr/local/lib/usb-loom/
 # MINI operations remain opt-in and explicit; installing modules performs no USB I/O.
 install -m 0644 "$ROOT/hub/minikey.py" "$ROOT/hub/minikey_backend.py" "$ROOT/hub/minikey_control.py" /usr/local/lib/usb-loom/

@@ -1,0 +1,129 @@
+{
+  "Name": "PortClaim Controls",
+  "Author": "PortClaim",
+  "Version": "0.1.0",
+  "Description": "Microphone and camera stream controls with observed receiver feedback. Not a physical privacy indicator.",
+  "Icon": "icon",
+  "Category": "PortClaim Controls",
+  "CategoryIcon": "icon",
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "CodePathLin": "run",
+  "Actions": [
+    {
+      "Name": "PortClaim Microphone",
+      "UUID": "org.portclaim.controls.microphone",
+      "Tooltip": "Control the microphone stream in the running PortClaim receiver. LCD feedback can become stale on a crash.",
+      "Icon": "icons/microphone-unavailable",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "PropertyInspectorPath": "property-inspector.html",
+      "States": [
+        {
+          "Name": "Unavailable",
+          "Image": "icons/microphone-unavailable",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Off",
+          "Image": "icons/microphone-off",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Live",
+          "Image": "icons/microphone-live",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Starting",
+          "Image": "icons/microphone-starting",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Stopping",
+          "Image": "icons/microphone-stopping",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Error",
+          "Image": "icons/microphone-error",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "In Use",
+          "Image": "icons/microphone-in_use",
+          "Title": "",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "PortClaim Camera",
+      "UUID": "org.portclaim.controls.camera",
+      "Tooltip": "Control the camera stream in the running PortClaim receiver. LCD feedback can become stale on a crash.",
+      "Icon": "icons/camera-unavailable",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "PropertyInspectorPath": "property-inspector.html",
+      "States": [
+        {
+          "Name": "Unavailable",
+          "Image": "icons/camera-unavailable",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Off",
+          "Image": "icons/camera-off",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Live",
+          "Image": "icons/camera-live",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Starting",
+          "Image": "icons/camera-starting",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Stopping",
+          "Image": "icons/camera-stopping",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "Error",
+          "Image": "icons/camera-error",
+          "Title": "",
+          "ShowTitle": false
+        },
+        {
+          "Name": "In Use",
+          "Image": "icons/camera-in_use",
+          "Title": "",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}

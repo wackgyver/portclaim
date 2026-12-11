@@ -19,7 +19,7 @@ def files(root):
     for name in ('README.md', 'deploy/__init__.py', 'deploy/install-receiver.sh',
                  'deploy/usb-loom-receiver.env.example', 'docs/streamdock-sdk-source.json',
                  'docs/ajazz-akp03e-sdk-source.json', 'docs/ajazz-akp03e-runtime.json',
-                 'tools/install_opendeck.py', 'tools/install_opendeck_dials.py',
+                 'tools/install_opendeck.py', 'tools/install_opendeck_dials.py', 'tools/install_opendeck_actions.py',
                  'integrations/opendeck/manifest.json',
                  'integrations/opendeck/icon.svg', 'integrations/opendeck/requirements.txt'):
         result[name] = (root / name).read_bytes()
@@ -29,6 +29,11 @@ def files(root):
                 if p.is_symlink():
                     raise ValueError(f'refusing symlinked package file: {p}')
                 result[p.relative_to(root).as_posix()] = p.read_bytes()
+    for p in sorted((root / 'integrations/opendeck-actions').rglob('*')):
+        if p.is_symlink():
+            raise ValueError(f'refusing symlinked action asset: {p}')
+        if p.is_file() and p.suffix in {'.json', '.svg', '.html'}:
+            result[p.relative_to(root).as_posix()] = p.read_bytes()
     return result
 
 

@@ -51,6 +51,24 @@ class StorageIntegrationTests(unittest.TestCase):
         app.camera.close.assert_called_once()
         app.desktop.close.assert_called_once()
 
+    def test_media_cleanup_failure_survives_successful_deck_cleanup(self):
+        for failed in ('media_server', 'media_controls'):
+            with self.subTest(resource=failed):
+                app = self.app()
+                app.media_server, app.media_controls = Mock(), Mock()
+                getattr(app, failed).close.side_effect = RuntimeError('test-only media cleanup failure')
+                with patch('client.common.minikey_receiver.shutdown_all', return_value=True) as mini, \
+                        patch('client.common.control_surface_receiver.shutdown_all', return_value=True) as surface, \
+                        redirect_stderr(io.StringIO()):
+                    result = app.run()
+                mini.assert_called_once()
+                surface.assert_called_once()
+                app.media_server.close.assert_called_once()
+                app.media_controls.close.assert_called_once()
+                app.camera.close.assert_called_once()
+                app.desktop.close.assert_called_once()
+                self.assertEqual(result, 1, 'later cleanup must not erase an earlier failure')
+
     def test_storage_cleanup_failure_still_closes_camera_and_desktop(self):
         app = self.app()
         app.storage_window = Mock()

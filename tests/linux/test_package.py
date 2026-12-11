@@ -41,7 +41,14 @@ class PackageTests(unittest.TestCase):
                                  'client/common/opendeck.py', 'client/linux/opendeck_provider.py',
                                  'tools/install_opendeck.py', 'integrations/opendeck/manifest.json',
                                  'integrations/opendeck/icon.svg', 'integrations/opendeck/requirements.txt',
-                                 'docs/opendeck.md', 'docs/omarchy-dials.md',
+                                 'docs/opendeck.md', 'docs/omarchy-dials.md', 'docs/opendeck-controls.md',
+                                 'client/common/media_control.py', 'client/linux/media_controls.py',
+                                 'client/linux/media_ipc.py', 'client/linux/audio_gate.py',
+                                 'client/linux/opendeck_actions.py', 'tools/install_opendeck_actions.py',
+                                 'integrations/opendeck-actions/manifest.json',
+                                 'integrations/opendeck-actions/property-inspector.html',
+                                 'integrations/opendeck-actions/icons/microphone-live.svg',
+                                 'integrations/opendeck-actions/icons/camera-off.svg',
                                  'tools/install_opendeck_dials.py',
                                  'integrations/omarchy/opendeck_dial_control.py'):
                     self.assertIn('portclaim-linux/' + expected, names)

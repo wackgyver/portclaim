@@ -125,7 +125,7 @@ class LeaseTests(unittest.TestCase):
 class FlatDeploymentTests(unittest.TestCase):
     def test_flat_hub_contains_all_camera_dependencies_and_opens_nothing(self):
         root = Path(__file__).resolve().parents[2]
-        modules = ("hid.py", "server.py", "audio.py", "trackpad.py", "webcam.py", "v4l2_capture.py",
+        modules = ("hid.py", "server.py", "audio.py", "microphone.py", "trackpad.py", "webcam.py", "v4l2_capture.py",
                    "bluetooth_control.py", "bluetooth_bluez.py",
                    "minikey.py", "minikey_backend.py", "minikey_control.py",
                    "control_surface.py", "control_surface_control.py", "control_surface_worker.py",
@@ -168,7 +168,7 @@ else: raise AssertionError('native AKP03E transport enabled')
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         installer = (root / "deploy/install.sh").read_text()
-        for name in ("webcam.py", "v4l2_capture.py", "mjpeg.py", "bluetooth_control.py", "bluetooth_bluez.py",
+        for name in ("webcam.py", "v4l2_capture.py", "microphone.py", "mjpeg.py", "bluetooth_control.py", "bluetooth_bluez.py",
                      "minikey.py", "minikey_backend.py", "minikey_control.py", "minikey_protocol.py", "minikey_media.py",
                      "control_surface.py", "control_surface_control.py", "control_surface_worker.py", "control_surface_protocol.py",
                      "control_surface_akp03e.py", "control_surface_sdk.py", "ajazz-akp03e-sdk-LICENSE.txt"):

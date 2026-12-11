@@ -219,13 +219,18 @@ class Controller:
         self.error = ""
         self.frames = 0
         self.last_frame = 0.0
+        self.retry_safe = True  # Only known preflight failure or clean teardown may be retried explicitly.
 
     def snapshot(self):
         with self.lock:
             return {"state": self.state, "error": self.error, "frames": self.frames,
-                    "last_frame": self.last_frame, "busy": bool(self.worker and self.worker.is_alive())}
+                    "last_frame": self.last_frame, "busy": bool(self.worker and self.worker.is_alive()),
+                    "retry_safe": self.retry_safe}
 
     def start(self, hub, token, client_id, mode=None):
+        with self.lock:
+            if not self.retry_safe:
+                raise RuntimeError('camera active or previous acquisition/cleanup uncertain; inspect before restarting')
         mode = mode or Mode()
         try:
             executable = shutil.which("ffmpeg")
@@ -239,9 +244,10 @@ class Controller:
                     self.state, self.error = "error", str(exc) or type(exc).__name__
             raise
         with self.lock:
-            if self.worker and self.worker.is_alive():
-                raise RuntimeError("camera already active or stopping")
+            if not self.retry_safe or self.worker and self.worker.is_alive():
+                raise RuntimeError("camera active, stopping or previous cleanup unconfirmed")
             self.stop_event.clear()
+            self.retry_safe = False
             self.state, self.error, self.frames, self.last_frame = "preparing", "", 0, 0.0
             self.worker = threading.Thread(target=self._run, args=(client, executable, path, mode),
                                            name="camera-receiver", daemon=True)
@@ -257,20 +263,28 @@ class Controller:
     def _run(self, client, executable, path, mode):
         output = decoder = None
         failure = ""
+        phase, cleanup_confirmed = 'output', True
         try:
             # Validate/own local output before acquiring or opening a hub camera.
             output = Loopback(path, mode)
+            phase = 'decoder'
             decoder = Decoder(executable, mode, output, self.stop_event, self._frame)
             if self.stop_event.is_set():
                 return
+            phase = 'claim'
             client.claim(mode)
+            phase = 'stream'
             if self.stop_event.is_set():
                 return
             with client.stream(mode) as reader:
                 while not self.stop_event.is_set():
                     decoder.feed(reader.read())
         except Exception as exc:
-            if not self.stop_event.is_set():
+            # A constructor may own a resource without returning it, and a lost
+            # claim response may hide acquisition. Stop cannot erase that doubt.
+            if phase != 'stream':
+                cleanup_confirmed = False
+            if not self.stop_event.is_set() or not cleanup_confirmed:
                 failure = str(exc) or type(exc).__name__
         finally:
             # No raw output can race the final black frame after the decoder joins.
@@ -279,16 +293,19 @@ class Controller:
                     try:
                         resource.close()
                     except Exception as exc:
+                        cleanup_confirmed = False
                         failure = (failure + "; " if failure else "") + "camera cleanup: " + str(exc)
             try:
                 client.release()
             except Exception:
+                cleanup_confirmed = False
                 # The hub revokes its own lease when streaming closes/expires.
                 # Report loss of the explicit release acknowledgement separately.
                 failure = (failure + "; " if failure else "") + "release not acknowledged; hub lease expires automatically"
             with self.lock:
                 self.state = "error" if failure else "off"
                 self.error = failure
+                self.retry_safe = cleanup_confirmed
 
     def stop(self):
         self.stop_event.set()

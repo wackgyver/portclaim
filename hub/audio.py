@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import array
+import ipaddress
 import os
 import re
+import select
 import socket
 import struct
 import subprocess
-import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -243,73 +244,137 @@ def capture_pcm(device: str):
         "raw",
         "-q",
     ]
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
 
 
-def stream_mic(route_fn, adapter_name: str = "mic") -> None:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    seq = 0
-    waiting_reason = None
-    while True:
-        route = route_fn(adapter_name)
-        if route is None:
-            time.sleep(0.2)
-            continue
-        mic, selection = select_mic()
-        if mic is None:
-            if selection != waiting_reason:
-                print(f"mic: {selection}", file=sys.stderr)
-                waiting_reason = selection
-            time.sleep(1.0)
-            continue
-        if mic.identity is not None and capture_identity(mic.card) != mic.identity:
-            if waiting_reason != "identity changed":
-                print("mic: pinned identity changed before open; waiting without capture", file=sys.stderr)
-                waiting_reason = "identity changed"
-            time.sleep(0.3)
-            continue
+READ_SLICE = 0.05
+FRAME_DEADLINE = 2.0
+REAP_DEADLINE = 0.5
+
+
+def read_pcm(proc, timeout=READ_SLICE):
+    """One bounded, nonbuffered pipe read; None means no bytes yet, b'' EOF.
+
+    Never use BufferedReader.read(FRAME_BYTES): it may wait forever for the
+    remainder of a frame even after a route cut. The fd is nonblocking too,
+    so readiness followed by a spurious wakeup cannot wedge cancellation.
+    """
+    fd = proc.stdout.fileno()
+    ready, _, _ = select.select([fd], [], [], timeout)
+    if not ready:
+        return None
+    try:
+        return os.read(fd, FRAME_BYTES)
+    except BlockingIOError:
+        return None
+
+
+def stop_capture(proc):
+    """Only signal our owned Popen child; OFF requires a confirmed wait/reap."""
+    reaped = False
+    try:
         try:
-            proc = capture_pcm(mic.alsa)
-        except OSError:
-            if waiting_reason != "arecord unavailable":
-                print("mic: arecord unavailable; capture not started", file=sys.stderr)
-                waiting_reason = "arecord unavailable"
-            time.sleep(1.0)
-            continue
-        waiting_reason = None
-        print(f"stream mic {mic.alsa} ({mic.name}) {SAMPLE_RATE}Hz gain={CAPTURE_GAIN} -> {route['dest_host']}:{route['dest_port']}", flush=True)
-        verify_first_frame = mic.identity is not None
-        try:
-            while route_fn(adapter_name):
-                assert proc.stdout is not None
-                pcm = proc.stdout.read(FRAME_BYTES)
-                if not pcm:
-                    print(f"mic: arecord died on {mic.alsa}")
-                    break
-                if verify_first_frame:
-                    # Verify after arecord opened, but before forwarding any PCM.
-                    # A disconnected hw PCM never migrates to another card; a
-                    # new capture attempt always goes through the pin again.
-                    if capture_identity(mic.card) != mic.identity:
-                        print("mic: source changed during open; PCM discarded", file=sys.stderr)
-                        break
-                    verify_first_frame = False
-                pcm = apply_gain(pcm)
-                seq = (seq + 1) & 0xFFFFFFFF
-                current = route_fn(adapter_name)
-                if current is None:
-                    break
-                sock.sendto(encode_au10(seq, pcm), (current["dest_host"], current["dest_port"]))
-                if seq == 1 or seq % 200 == 0:
-                    rms, peak = pcm_levels(pcm)
-                    print(f"mic frames {seq}  rms={rms:.0f} peak={peak:.0f}", flush=True)
-        finally:
             proc.kill()
+        except ProcessLookupError:
+            pass
+        reaped = type(proc.wait(timeout=REAP_DEADLINE)) is int
+    except (OSError, subprocess.SubprocessError):
+        # A signal failure need not prevent observing a child that already exited.
+        try:
+            reaped = type(proc.wait(timeout=0)) is int
+        except (OSError, subprocess.SubprocessError):
+            pass
+    finally:
+        if proc.stdout is not None:
             try:
-                proc.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-            finally:
-                if proc.stdout is not None:
-                    proc.stdout.close()
-        time.sleep(0.3)
+                proc.stdout.close()
+            except OSError:
+                pass
+    return reaped
+
+
+def capture_attempt(control, attempt, route, *, sequence=None):
+    """Run exactly one reserved attempt. Managed failures are never retried here."""
+    sequence = [0] if sequence is None else sequence
+    proc = sock = None
+    error = "capture_failed"
+    try:
+        mic, _selection = select_mic()
+        if mic is None:
+            error = "source_unavailable"
+            return
+        if not control.alive(attempt):
+            return
+        if mic.identity is not None and capture_identity(mic.card) != mic.identity:
+            error = "identity_changed"
+            return
+        # Resolve before opening capture and outside the registry lock. UDP sends
+        # under that lock must never do DNS or wait for socket buffer space.
+        try:
+            destination = (str(ipaddress.IPv4Address(route['dest_host'])), route['dest_port'])
+        except ipaddress.AddressValueError:
+            # Legacy hostname claims retain their old resolver behavior. Managed
+            # Start validates numeric IPv4 and never enters native DNS/NSS.
+            destination = socket.getaddrinfo(route['dest_host'], route['dest_port'],
+                                             socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+        if not control.alive(attempt):
+            return
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setblocking(False)
+        proc = capture_pcm(mic.alsa)
+        os.set_blocking(proc.stdout.fileno(), False)
+        verify_first_frame = mic.identity is not None
+        pending = bytearray()
+        deadline = time.monotonic() + FRAME_DEADLINE
+        while control.alive(attempt):
+            if time.monotonic() >= deadline:
+                error = "frame_timeout"
+                break
+            chunk = read_pcm(proc)
+            if chunk is None:
+                continue
+            if not chunk:
+                error = "capture_ended"
+                break
+            pending.extend(chunk)
+            if len(pending) < FRAME_BYTES:
+                continue
+            pcm = bytes(pending[:FRAME_BYTES])
+            del pending[:FRAME_BYTES]
+            if verify_first_frame:
+                # Recheck after native open and before the very first UDP frame.
+                if capture_identity(mic.card) != mic.identity:
+                    error = "identity_changed"
+                    break
+                verify_first_frame = False
+            sequence[0] = (sequence[0] + 1) & 0xFFFFFFFF
+            if not control.forward(attempt, sock, encode_au10(sequence[0], apply_gain(pcm)), destination):
+                break
+            deadline = time.monotonic() + FRAME_DEADLINE
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # No native exception strings, paths or device metadata in the API.
+        error = "capture_failed"
+    finally:
+        control.stopping(attempt)
+        reaped = proc is None or stop_capture(proc)
+        control.finish(attempt, reaped=reaped, error=error)
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+def stream_mic(control) -> None:
+    """Single capture worker. Legacy claims retry; explicit managed starts latch.
+
+    Safety changes also apply to legacy routes: every route revision ends the
+    old capture before reopening, and a two-second frame stall terminates it.
+    Cleanup uncertainty blocks all retries rather than risking a second reader.
+    """
+    sequence = [0]  # Preserve AU10 sequencing across capture restarts.
+    while True:
+        reserved = control.begin()
+        if reserved is not None:
+            capture_attempt(control, *reserved, sequence=sequence)
+        control.wait(0.3 if reserved is not None else 0.05)

@@ -75,9 +75,11 @@ OpenDeck and its provider dependencies are not main-hub dependencies.
 Do **not** install the local-USB AJAZZ plugin for this network device: it expects
 local hardware and is not the PortClaim bridge. For a relay-only installation,
 OpenDeck's Elgato discovery, automatic launch and statistics can remain disabled.
-No action plugins beyond OpenDeck's bundled starter pack are installed by this
-integration. Third-party action availability and Wayland/Proton behavior must be
-assessed separately; replacing the WoW helpers is not implied.
+The device-provider installer installs no action plugins. The separate optional
+[PortClaim Controls](opendeck-controls.md) plugin adds drag-and-drop microphone/
+camera stream actions with observed LCD state. Third-party action availability
+and Wayland/Proton behavior must be assessed separately; replacing the WoW
+helpers is not implied.
 
 ### Host packaging caveat
 
@@ -89,6 +91,15 @@ official upstream **2.14.3 AppImage** includes compatible libraries and can be
 extracted/installed user-locally. Verify the release checksum, add a desktop entry,
 and keep a versioned installation/rollback path. This is an upstream portable
 installation, not an Arch package tracked by pacman.
+
+## Optional microphone/camera screen buttons
+
+See [PortClaim Controls](opendeck-controls.md) for Microphone and Camera actions,
+Toggle/Start/Stop settings, Live/Off/transition/error LCD feedback, coordinated hub/
+receiver prerequisites and an inert separate installer. Assign your own keys in
+OpenDeck; existing buttons and encoder mappings are not changed. A microphone
+Stop cuts the stream but preserves the virtual microphone. LCD state is software
+feedback and can freeze on plugin/app/provider failure—not a hardware privacy lamp.
 
 ## Optional Omarchy dial commands
 

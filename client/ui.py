@@ -127,10 +127,48 @@ class ReceiverApp(LegacyControlsMixin):
         self._build()
         self.desktop = platforms.desktop_backend().Controller(self.root, start_hidden)
         self._ensure_sinks()
+        self.media_controls = self.media_server = None
+        if platforms.name() == 'linux':
+            self._init_media_controls()
         if not self._hidden:
             self._refresh_devices()
         self.root.after(2000, self._tick)
 
+
+    def _init_media_controls(self):
+        from client.linux.media_controls import Controls
+        from client.linux.media_ipc import Server
+        self.media_controls = Controls(camera_factory=platforms.camera_backend().Controller,
+                                       token=claim._token, on_camera=lambda value: setattr(self, 'camera', value))
+        self._sync_media_configuration()
+        self.media_server = Server(self.media_controls.handle)
+        try:
+            self.media_server.start()
+            self.media_controls.start()
+        except Exception:
+            # Optional action IPC must not disrupt existing receiver routes.
+            self.media_server.close()
+            self.media_controls.close()
+            self.media_server = self.media_controls = None
+            print('PortClaim media actions unavailable; another receiver may own the local endpoint.', file=sys.stderr)
+
+    def _sync_media_configuration(self):
+        self._set_media_configuration()
+        if getattr(self, 'media_controls', None) is not None:
+            self.root.after(100, self._sync_media_configuration)
+
+    def _set_media_configuration(self):
+        controls = getattr(self, 'media_controls', None)
+        if controls is None:
+            return
+        hub = self.hub_var.get().strip()
+        if hub and not hub.startswith('http'):
+            hub = f'http://{hub}:27180'
+        try:
+            width, height = map(int, self.camera_mode_var.get().split('x'))
+            controls.configure(hub, self._dest_host(), self.client_id, width, height)
+        except (ValueError, TypeError):
+            controls.configure('', '', self.client_id)
 
     @property
     def _hidden(self):
@@ -506,6 +544,12 @@ class ReceiverApp(LegacyControlsMixin):
         self.camera_status.pack(anchor="w", pady=8)
 
     def _start_camera(self) -> None:
+        controls = getattr(self, 'media_controls', None)
+        if controls is not None:
+            self._set_media_configuration()
+            accepted = controls.action('camera', 'start')['accepted']
+            self.camera_status.configure(text='Camera starting…' if accepted else 'Camera action unavailable; wait for confirmed status.')
+            return
         backend = platforms.camera_backend()
         if backend is None:
             self.status.configure(text="Webcam receiving is Linux-only; nothing claimed.")
@@ -524,7 +568,10 @@ class ReceiverApp(LegacyControlsMixin):
         self._camera_status_tick()
 
     def _stop_camera(self) -> None:
-        if self.camera is not None:
+        controls = getattr(self, 'media_controls', None)
+        if controls is not None:
+            controls.action('camera', 'stop')
+        elif self.camera is not None:
             self.camera.stop()
         self._camera_status_tick()
 
@@ -618,6 +665,17 @@ class ReceiverApp(LegacyControlsMixin):
         self.claim_btn.configure(state=("normal" if meta.get("present") and not meta.get("claimed")
                                         and adapter in claim.CONNECT else "disabled"))
 
+    def _route_change(self, adapter, mode, hub, dest):
+        if mode == 'start':
+            operation = lambda: claim._register_and_claim(
+                hub, self.client_id, adapter, f'{dest}:{claim.DEFAULT_PORTS[adapter]}')
+        else:
+            operation = lambda: claim.request(hub, 'POST', f'/v1/devices/{adapter}/release', {})
+        controls = getattr(self, 'media_controls', None)
+        if adapter == 'mic' and controls is not None:
+            return controls.legacy_microphone(mode, operation, hub, dest)
+        return operation()
+
     def _toggle_connect(self) -> None:
         if self._busy:
             return
@@ -631,6 +689,7 @@ class ReceiverApp(LegacyControlsMixin):
         if not dest:
             self.status.configure(text="set Dest")
             return
+        self._set_media_configuration()
         self._busy = True
 
         def work() -> None:
@@ -638,14 +697,13 @@ class ReceiverApp(LegacyControlsMixin):
                 routes = claim.request(hub, "GET", "/v1/routes").get("routes") or {}
                 if all(name in routes for name in claim.CONNECT):
                     for adapter in claim.CONNECT:
-                        claim.request(hub, "POST", f"/v1/devices/{adapter}/release", {})
+                        self._route_change(adapter, 'stop', hub, dest)
                     msg = "Released stick, Elite, trackpad, and mic claims."
                 else:
                     claim._start_sidestick()
                     claim._start_xbox_sink()
                     for adapter in claim.CONNECT:
-                        dest_full = f"{dest}:{claim.DEFAULT_PORTS[adapter]}"
-                        claim._register_and_claim(hub, self.client_id, adapter, dest_full)
+                        self._route_change(adapter, 'start', hub, dest)
                     msg = f"Claimed ta320 + xboxelite + magictrackpad + mic → {dest}"
                 self.root.after(0, lambda: self._after_connect(msg))
             except (Exception, SystemExit) as exc:
@@ -703,10 +761,11 @@ class ReceiverApp(LegacyControlsMixin):
             self.status.configure(text="set Dest")
             return
         dest = f"{dest_host}:{claim.DEFAULT_PORTS.get(adapter, 27182)}"
+        self._set_media_configuration()
         try:
-            claim._register_and_claim(hub, self.client_id, adapter, dest)
+            self._route_change(adapter, 'start', hub, dest_host)
             self.status.configure(text=f"Claimed {adapter} → {dest}")
-        except SystemExit as exc:
+        except (Exception, SystemExit) as exc:
             self.status.configure(text=str(exc))
         self._refresh_devices()
 
@@ -784,6 +843,13 @@ class ReceiverApp(LegacyControlsMixin):
         try:
             self.root.mainloop()
         finally:
+            for resource in (getattr(self, 'media_server', None), getattr(self, 'media_controls', None)):
+                if resource is not None:
+                    try:
+                        resource.close()
+                    except Exception:
+                        media_clean = False
+                        print('Media actions shutdown unconfirmed.', file=sys.stderr)
             try:
                 for editor in (getattr(self, "minikey_editor", None), getattr(self, "minikey_window", None),
                                getattr(self, "surface_editor", None)):
@@ -795,7 +861,8 @@ class ReceiverApp(LegacyControlsMixin):
                             print(f"Deck editor cleanup failed: {type(exc).__name__}", file=sys.stderr)
                 try:
                     from client.common.minikey_receiver import shutdown_all
-                    media_clean = shutdown_all()
+                    minikey_clean = shutdown_all()
+                    media_clean = media_clean and minikey_clean
                 except Exception:
                     media_clean = False
                 try:

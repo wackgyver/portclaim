@@ -29,6 +29,7 @@ import audio as audio_hub  # noqa: E402
 import bluetooth_control as bluetooth_hub  # noqa: E402
 import minikey as minikey_hub  # noqa: E402
 import minikey_control  # noqa: E402
+import microphone as microphone_hub  # noqa: E402
 import control_surface_control as surface_control  # noqa: E402
 import trackpad as trackpad_hub  # noqa: E402
 import webcam as webcam_hub  # noqa: E402
@@ -52,6 +53,7 @@ class Registry:
         # device adapter name -> {client_id, dest_host, dest_port, claimed_at}
         self.routes: dict[str, dict] = {}
         self.clients: dict[str, dict] = {}
+        self.microphone = microphone_hub.Microphone(self.lock, self.routes)
         self.camera = webcam_hub.Camera(enabled=os.environ.get("USB_LOOM_CAMERA_ENABLED") == "1")
 
     def snapshot(self) -> dict:
@@ -99,7 +101,10 @@ class Registry:
                 raise ValueError("native_touchpad must be a boolean")
             route["native_touchpad"] = native
         with self.lock:
-            self.routes[adapter] = route
+            if adapter == "mic":
+                self.microphone._claim(route)
+            else:
+                self.routes[adapter] = route
         return route
 
     def release(self, adapter: str, *, lease: str = "", peer: str = "") -> None:
@@ -107,7 +112,10 @@ class Registry:
             self.camera.release(lease, peer)
             return
         with self.lock:
-            self.routes.pop(adapter, None)
+            if adapter == "mic":
+                self.microphone._release()
+            else:
+                self.routes.pop(adapter, None)
 
     def route(self, adapter: str) -> dict | None:
         if adapter == "webcam":
@@ -178,7 +186,7 @@ def inventory() -> list[dict]:
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
-        if getattr(self, "path", "").startswith(("/v1/devices/webcam", "/v1/bluetooth", "/v1/minikey", "/v1/control-surfaces")):
+        if getattr(self, "path", "").startswith(("/v1/devices/webcam", "/v1/bluetooth", "/v1/minikey", "/v1/control-surfaces", "/v1/microphone")):
             # Never log sensitive URLs, session/lease headers or private payloads.
             sys.stderr.write("hub: private control request completed\n")
         else:
@@ -209,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         self.connection.settimeout(3)
         raw = self.rfile.read(length)
-        if self.path.startswith(('/v1/minikey/', '/v1/control-surfaces/')):
+        if self.path.startswith(('/v1/minikey/', '/v1/control-surfaces/', '/v1/microphone')):
             if len(raw) != length:
                 raise ValueError('Truncated private control request')
             def unique(pairs):
@@ -261,6 +269,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, SURFACES.snapshot())
             except (OSError, ValueError):
                 return self._json(503, {'error': 'Control-surface inventory unavailable'})
+        if path == "/v1/microphone":
+            if self.path != path:
+                return self._json(400, {"error": "microphone inspection takes no parameters"})
+            return self._json(200, REG.microphone.snapshot())
         if path == "/v1/health":
             return self._json(200, {"ok": True, "role": "hub"})
         if path == "/v1/devices/magictrackpad/descriptor":
@@ -447,6 +459,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         try:
             body = self._read_body()
+            if path == "/v1/microphone":
+                if self.path != path:
+                    return self._json(400, {"error": "microphone parameters belong in the body"})
+                return self._json(200, REG.microphone.action(body))
             if path.startswith('/v1/control-surfaces/'):
                 if self.path != path:
                     return self._json(400, {'error': 'Surface parameters belong in headers/body, not URLs'})
@@ -489,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                             peer=self.client_address[0])
                 return self._json(200, {"released": adapter})
         except (webcam_hub.CameraError, bluetooth_hub.BluetoothError, minikey_control.MiniKeyControlError,
-                surface_control.Error) as exc:
+                surface_control.Error, microphone_hub.Error) as exc:
             return self._json(exc.status, {"error": str(exc)})
         except OSError:
             return self._json(503, {"error": "Device operation unavailable; inspect target and permissions"})
@@ -568,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         print("USB_LOOM_TOKEN is required", file=sys.stderr)
         return 2
     adapters = args.adapter or (list(ADAPTERS) + ["mic", "magictrackpad"])
+    REG.microphone.available = "mic" in adapters
     if args.adapter is not None and "webcam" not in args.adapter:
         REG.camera.enabled = False
     httpd = ThreadingHTTPServer((args.bind, args.control_port), Handler)
@@ -578,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "mic":
             threading.Thread(
                 target=audio_hub.stream_mic,
-                args=(REG.route, "mic"),
+                args=(REG.microphone,),
                 name="stream-mic",
                 daemon=True,
             ).start()

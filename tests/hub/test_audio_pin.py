@@ -4,15 +4,13 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hub"))
 import audio
-
-
-class EndLoop(Exception):
-    pass
+import microphone
 
 
 class MicrophonePinTests(unittest.TestCase):
@@ -91,45 +89,57 @@ class MicrophonePinTests(unittest.TestCase):
         self.assertEqual(rows[-1]["path"], "hw:CARD=Condenser,DEV=0")
         self.assertNotIn("generation", str(rows))
 
-    def test_missing_source_does_not_launch_arecord_and_warning_is_not_spammed(self):
-        sock = MagicMock()
-        with patch.object(audio.socket, "socket", return_value=sock), patch.object(
+    def control(self):
+        control = microphone.Microphone(threading.Lock(), {})
+        control.action({"op": "start", "revision": 0, "client_id": "test", "dest": "192.0.2.20:27183"})
+        return control
+
+    def test_missing_source_does_not_launch_arecord_or_retry_managed_start(self):
+        control = self.control()
+        with patch.object(audio.socket, "socket") as sock, patch.object(
                 audio, "select_mic", return_value=(None, "pinned microphone unavailable")), patch.object(
-                audio, "capture_pcm") as capture, patch.object(audio.time, "sleep", side_effect=[None, None, EndLoop]), patch(
-                "builtins.print") as log:
-            with self.assertRaises(EndLoop):audio.stream_mic(lambda _: {"dest_host": "192.0.2.20", "dest_port": 27183})
-        capture.assert_not_called(); sock.sendto.assert_not_called()
-        self.assertEqual(log.call_count, 1)
+                audio, "capture_pcm") as capture:
+            audio.capture_attempt(control, *control.begin())
+        capture.assert_not_called(); sock.assert_not_called()
+        self.assertIsNone(control.begin())
+        self.assertEqual(control.snapshot()["capture"]["error"], "source_unavailable")
 
     def test_generation_change_before_open_never_starts_capture(self):
         chosen = replace(self.condenser, identity=self.identity)
+        control = self.control()
         with patch.object(audio.socket, "socket"), patch.object(audio, "select_mic", return_value=(chosen, "pinned")), patch.object(
-                audio, "capture_identity", return_value=None), patch.object(audio, "capture_pcm") as capture, patch.object(
-                audio.time, "sleep", side_effect=EndLoop):
-            with self.assertRaises(EndLoop):audio.stream_mic(lambda _: {"dest_host": "192.0.2.20", "dest_port": 27183})
+                audio, "capture_identity", return_value=None), patch.object(audio, "capture_pcm") as capture:
+            audio.capture_attempt(control, *control.begin())
         capture.assert_not_called()
+        self.assertEqual(control.snapshot()["capture"]["error"], "identity_changed")
 
     def test_generation_change_during_open_discards_pcm_before_forwarding(self):
         chosen = replace(self.condenser, identity=self.identity)
-        proc = MagicMock(); proc.stdout.read.return_value = b"\x01\x00" * (audio.FRAME_BYTES // 2)
+        proc = MagicMock(); proc.wait.return_value = 0
         sock = MagicMock()
+        control = self.control()
         with patch.object(audio.socket, "socket", return_value=sock), patch.object(
+                audio.socket, "getaddrinfo", return_value=[(None, None, None, None, ("192.0.2.20", 27183))]), patch.object(
+                audio.os, "set_blocking"), patch.object(audio, "read_pcm", return_value=b"\x01\x00" * (audio.FRAME_BYTES // 2)), patch.object(
                 audio, "select_mic", return_value=(chosen, "pinned")), patch.object(
                 audio, "capture_identity", side_effect=[self.identity, replace(self.identity, generation=("/synthetic/usb/1-5.4", "8"))]), patch.object(
-                audio, "capture_pcm", return_value=proc) as capture, patch.object(audio.time, "sleep", side_effect=EndLoop):
-            with self.assertRaises(EndLoop):audio.stream_mic(lambda _: {"dest_host": "192.0.2.20", "dest_port": 27183})
+                audio, "capture_pcm", return_value=proc) as capture:
+            audio.capture_attempt(control, *control.begin())
         capture.assert_called_once_with("hw:CARD=Condenser,DEV=0")
         sock.sendto.assert_not_called(); proc.kill.assert_called_once(); proc.stdout.close.assert_called_once()
 
     def test_pinned_forwarding_preserves_pcm_contract_and_route(self):
         chosen = replace(self.condenser, identity=self.identity)
-        proc = MagicMock(); proc.stdout.read.side_effect = [b"\x01\x00" * (audio.FRAME_BYTES // 2), b""]
-        sock = MagicMock()
+        proc = MagicMock(); proc.wait.return_value = 0
+        sock = MagicMock(); sock.sendto.side_effect = lambda packet, dest: len(packet)
+        control = self.control()
         with patch.object(audio.socket, "socket", return_value=sock), patch.object(
+                audio.socket, "getaddrinfo", return_value=[(None, None, None, None, ("192.0.2.20", 27183))]), patch.object(
+                audio.os, "set_blocking"), patch.object(audio, "read_pcm", side_effect=[b"\x01\x00" * (audio.FRAME_BYTES // 2), b""]), patch.object(
                 audio, "select_mic", return_value=(chosen, "pinned")), patch.object(
                 audio, "capture_identity", return_value=self.identity), patch.object(
-                audio, "capture_pcm", return_value=proc), patch.object(audio.time, "sleep", side_effect=EndLoop):
-            with self.assertRaises(EndLoop):audio.stream_mic(lambda _: {"dest_host": "192.0.2.20", "dest_port": 27183})
+                audio, "capture_pcm", return_value=proc):
+            audio.capture_attempt(control, *control.begin())
         packet, dest = sock.sendto.call_args.args
         sequence, rate, channels, pcm = audio.decode_au10(packet)
         self.assertEqual((sequence, rate, channels, dest), (1, 44100, 1, ("192.0.2.20", 27183)))

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PortClaim Controls</title>
+  <style>
+    body { background: #242424; color: #eee; font: 14px sans-serif; margin: 16px; }
+    label { display: block; margin-bottom: 8px; }
+    select { padding: 6px; background: #333; color: #fff; width: 100%; }
+    p { line-height: 1.4; } .note { color: #ccc; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <label for="mode">Stream action</label>
+  <select id="mode" disabled>
+    <option value="toggle">Toggle stream</option>
+    <option value="start">Start stream</option>
+    <option value="stop">Stop stream</option>
+  </select>
+  <p id="status">Waiting for OpenDeck.</p>
+  <p class="note">LCD keys only. Run and configure the PortClaim receiver separately.
+    Changing this setting never starts a stream. Microphone Stop stops the stream;
+    the virtual microphone stays available.</p>
+  <p class="note">Green LIVE means confirmed stream feedback, not a physical privacy
+    guarantee. OFF means confirmed stopped. Amber means STARTING or STOPPING.
+    NO LINK, ERROR and IN USE are neither live nor confirmed off.
+    The LCD can freeze if the plugin, OpenDeck or its device provider crashes.</p>
+  <script>
+    'use strict';
+    function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID,
+                                           inRegisterEvent, inInfo, inActionInfo) {
+      const select = document.getElementById('mode');
+      const status = document.getElementById('status');
+      const modes = ['toggle', 'start', 'stop'];
+      let info;
+      try { info = JSON.parse(inActionInfo); } catch (_) { return; }
+      if (!info || !info.payload || info.payload.controller !== 'Keypad' ||
+          info.payload.isInMultiAction !== false ||
+          !['org.portclaim.controls.microphone', 'org.portclaim.controls.camera'].includes(info.action)) {
+        status.textContent = 'Only standalone LCD keypad actions are supported.';
+        return;
+      }
+      function display(settings) {
+        const mode = settings && settings.mode !== undefined ? settings.mode : 'toggle';
+        select.value = modes.includes(mode) ? mode : '';
+        status.textContent = modes.includes(mode) ? 'Settings do not activate media.' : 'Invalid mode: choose a mode to enable this action.';
+      }
+      display(info.payload.settings);
+      const port = Number(inPort);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535 ||
+          inRegisterEvent !== 'registerPropertyInspector') return;
+      const socket = new WebSocket('ws://127.0.0.1:' + port);
+      socket.onopen = () => {
+        socket.send(JSON.stringify({event: inRegisterEvent, uuid: inPropertyInspectorUUID}));
+        select.disabled = false;
+      };
+      socket.onmessage = (event) => {
+        if (typeof event.data !== 'string' || event.data.length > 16384) return;
+        let value;
+        try { value = JSON.parse(event.data); } catch (_) { return; }
+        if (value.event === 'didReceiveSettings' && value.context === info.context && value.payload)
+          display(value.payload.settings);
+      };
+      socket.onclose = socket.onerror = () => {
+        select.disabled = true;
+        status.textContent = 'OpenDeck disconnected. No settings queued.';
+      };
+      select.onchange = () => {
+        if (socket.readyState !== WebSocket.OPEN || !modes.includes(select.value)) return;
+        socket.send(JSON.stringify({event: 'setSettings', context: info.context,
+                                   payload: {mode: select.value}}));
+      };
+    }
+  </script>
+</body>
+</html>

@@ -125,7 +125,19 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(order, ["decoder/join", "blank/close", "release"])
         self.assertEqual(controller.snapshot()["frames"], 1)
         self.assertEqual(controller.snapshot()["state"], "error")
+        self.assertTrue(controller.snapshot()['retry_safe'], 'clean teardown permits a later explicit Start, not automatic retry')
         client.claim.assert_called_once()
+
+    def test_stop_during_unconfirmed_decoder_acquisition_cannot_report_off(self):
+        controller = camera.Controller()
+        client, output = MagicMock(), MagicMock()
+        def uncertain(*args):
+            controller.stop()
+            raise RuntimeError('decoder cleanup unconfirmed')
+        with patch.object(camera, 'Loopback', return_value=output), patch.object(camera, 'Decoder', side_effect=uncertain):
+            controller._run(client, 'fake-ffmpeg', '/dev/video99', Mode())
+        self.assertEqual(controller.snapshot()['state'], 'error')
+        self.assertFalse(controller.snapshot()['retry_safe'])
 
     def test_stop_before_claim_and_unacknowledged_release_are_visible(self):
         controller = camera.Controller(); controller.stop()
