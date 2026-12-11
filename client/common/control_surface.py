@@ -184,6 +184,22 @@ class _Operation:
             if self.cancelled.is_set():
                 raise SurfaceError('Surface operation cancelled or deadline exceeded; outcome may be unknown.')
 
+    def prepare_read(self):
+        """Give native I/O the remaining budget, independent of watchdog wakeup."""
+        with self.lock:
+            remaining = None if self.deadline is None else self.deadline - time.monotonic()
+            if self.cancelled.is_set() or remaining is None or remaining <= 0 or self.sock is None:
+                self._cancel_locked()
+                raise SurfaceError('Surface read cancelled or deadline exceeded.')
+            try:
+                # Use the adopted socket (including TLS), not connection.sock:
+                # HTTPConnection relinquishes close-delimited response sockets.
+                # Cross-thread shutdown need not wake a Windows readiness wait.
+                self.sock.settimeout(remaining)
+            except (OSError, ValueError):
+                self._cancel_locked()
+                raise SurfaceError('Could not bound surface read; operation refused.') from None
+
     def adopt(self, sock):
         with self.lock:
             if self.cancelled.is_set():
@@ -287,11 +303,20 @@ class _Response:
     def _read(self, method, amount):
         if self._stream:
             self._operation.arm(STREAM_READ_DEADLINE)
-        self._operation.check()
         try:
+            self._operation.check()
+            # A fully consumed Content-Length response closes its file/socket;
+            # its next read is an inert EOF, not native I/O to reconfigure.
+            if not self._response.isclosed():
+                self._operation.prepare_read()
             result = method(amount)
             self._operation.check()
             return result
+        except BaseException:
+            # A native timeout may beat the watchdog. Never disarm that failure
+            # or reuse a partially consumed/timed-out buffered HTTP reader.
+            self._operation.cancel()
+            raise
         finally:
             if self._stream and not self._operation.cancelled.is_set():
                 self._operation.arm(None)

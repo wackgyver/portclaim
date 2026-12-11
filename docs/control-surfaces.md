@@ -187,6 +187,12 @@ catalog polling is advisory and never cancels a live owned relay.
 Authentication/session/lease secrets remain in headers, never URLs or logs. No proxy,
 redirect, address fallback or automatic retry. JSON operations and stream opening
 have six-second software deadlines; individual stream reads remain 1.5 seconds.
+Before body reads, the adopted socket's native timeout is shortened to the remaining
+deadline as well: a watchdog shutdown alone need not wake a Windows readiness wait.
+JSON reads consume their existing budget rather than renew it. The watchdog and
+post-read deadline checks remain in place; a read failure is terminal, never a retry
+of a partially consumed buffered response. These are software bounds, not real-time
+scheduling guarantees or a new TLS/hardware qualification.
 Native DNS cannot be cancelled; at most two bounded resolver helpers can remain
 blocked, and late results cannot initiate credential-bearing connections. Standard
 TLS verification exists; loopback tests are HTTP. Use a trusted LAN/VPN, not public exposure.

@@ -1,0 +1,4 @@
+# Preserve the upstream license grants byte-for-byte, including on Windows.
+# Do not normalize these notices through core.autocrlf or platform EOL rules.
+/docs/streamdock-sdk-LICENSE.txt -text
+/docs/ajazz-akp03e-sdk-LICENSE.txt -text

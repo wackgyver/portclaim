@@ -440,6 +440,35 @@ class DeadlineTests(unittest.TestCase):
         finally:
             release.set()
 
+    def test_stream_deadline_when_shutdown_does_not_wake_native_read(self):
+        release = threading.Event()
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Type', wire.CONTENT_TYPE)
+                self.end_headers()
+                release.wait(2)
+        c = self.serve(Handler)
+        def cancel_without_wake(operation):
+            operation.cancelled.set()
+            if operation.timer is not None:
+                operation.timer.cancel()
+            # Model a platform where shutdown/close do not wake the pending
+            # readiness wait. Response cleanup still closes the actual socket.
+        try:
+            with patch.object(client._Operation, '_cancel_locked', cancel_without_wake), \
+                    patch.object(client, 'STREAM_READ_DEADLINE', .15):
+                with c.stream(LEASE) as response:
+                    before = time.monotonic()
+                    with self.assertRaises((client.SurfaceError, OSError)):
+                        response.read1(100)
+                    self.assertLess(time.monotonic() - before, .7)
+                    self.assertTrue(response._operation.cancelled.is_set())
+        finally:
+            release.set()
+
     def test_native_resolution_deadline_returns_without_late_connect(self):
         entered, go, finished = threading.Event(), threading.Event(), threading.Event()
         def delayed(*args, **kwargs):
@@ -509,6 +538,110 @@ class DeadlineTests(unittest.TestCase):
                 go.set()
                 worker.join(2)
                 done.wait(1)
+
+
+class NativeReadDeadlineTests(unittest.TestCase):
+    """Deterministic socket-timeout fallback when shutdown/timers cannot wake I/O."""
+    def setUp(self):
+        self.now = 100.0
+        self.enterContext(patch.object(client.time, 'monotonic', side_effect=lambda: self.now))
+        # No timer callback runs. Correctness cannot depend on thread scheduling
+        # or on Windows waking a pending select when another thread shuts down.
+        self.enterContext(patch.object(client.threading, 'Timer'))
+
+    def response(self):
+        operation = client._Operation(6)
+        sock = Mock()
+        timeout = [6.0]
+        sock.settimeout.side_effect = lambda value: timeout.__setitem__(0, value)
+        sock.gettimeout.side_effect = lambda: timeout[0]
+        operation.adopt(sock)
+        raw, transport = Mock(status=200, headers={}), Mock()
+        raw.isclosed.return_value = False
+        # HTTPConnection may give up its socket for a close-delimited response.
+        response = client._Response(raw, Mock(sock=None), operation, transport)
+        self.addCleanup(response.close)
+        return response, raw, operation, sock
+
+    def test_stream_read_sets_native_timeout_before_io_and_timeout_is_terminal(self):
+        for method in ('read', 'read1'):
+            with self.subTest(method=method):
+                response, raw, operation, sock = self.response()
+                response.stream_mode()
+                def timed_out(amount):
+                    self.assertGreater(sock.gettimeout(), 0)
+                    self.assertLessEqual(sock.gettimeout(), .15 + 1e-9)
+                    raise TimeoutError('synthetic native timeout')
+                getattr(raw, method).side_effect = timed_out
+                with patch.object(client, 'STREAM_READ_DEADLINE', .15):
+                    with self.assertRaises(OSError):
+                        getattr(response, method)(100)
+                    self.assertTrue(operation.cancelled.is_set())
+                    with self.assertRaises(client.SurfaceError):
+                        getattr(response, method)(100)
+                getattr(raw, method).assert_called_once_with(100)
+                sock.shutdown.assert_called()
+
+    def test_json_reads_consume_remaining_absolute_budget_without_renewal(self):
+        response, raw, operation, sock = self.response()
+        raw.read1.return_value = b'fragment'
+        deadline = operation.deadline
+        for now, remaining in ((102.0, 4.0), (105.0, 1.0)):
+            self.now = now
+            self.assertEqual(response.read1(100), b'fragment')
+            self.assertEqual(sock.gettimeout(), remaining)
+            self.assertEqual(operation.deadline, deadline)
+        self.now = 106.0
+        with self.assertRaises(client.SurfaceError):
+            response.read1(100)
+        self.assertEqual(raw.read1.call_count, 2)
+
+    def test_timeout_targets_adopted_tls_socket_not_detached_predecessor(self):
+        response, raw, operation, original = self.response()
+        tls = Mock()
+        operation.adopt(tls)
+        response.stream_mode()
+        raw.read1.return_value = b'frame'
+        with patch.object(client, 'STREAM_READ_DEADLINE', .5):
+            self.assertEqual(response.read1(100), b'frame')
+        original.settimeout.assert_not_called()
+        tls.settimeout.assert_called_once_with(.5)
+        self.assertFalse(operation.cancelled.is_set())
+        self.assertIsNone(operation.deadline)
+
+    def test_timeout_setup_failure_refuses_io_and_remains_terminal(self):
+        response, raw, operation, sock = self.response()
+        sock.settimeout.side_effect = OSError('synthetic-private-native-detail')
+        response.stream_mode()
+        with self.assertRaises(client.SurfaceError) as caught:
+            response.read1(100)
+        self.assertNotIn('synthetic-private', str(caught.exception))
+        self.assertTrue(operation.cancelled.is_set())
+        raw.read1.assert_not_called()
+
+    def test_consumed_response_eof_does_not_reconfigure_closed_socket(self):
+        response, raw, operation, sock = self.response()
+        raw.isclosed.return_value = True
+        raw.read1.return_value = b''
+        sock.settimeout.side_effect = OSError('socket already closed at EOF')
+        self.assertEqual(response.read1(100), b'')
+        sock.settimeout.assert_not_called()
+        self.assertFalse(operation.cancelled.is_set())
+        operation.cancel()
+        with self.assertRaises(client.SurfaceError):
+            response.read1(100)
+        raw.read1.assert_called_once_with(100)
+
+    def test_non_timeout_read_failure_is_also_terminal(self):
+        response, raw, operation, sock = self.response()
+        response.stream_mode()
+        raw.read1.side_effect = OSError('synthetic read failure')
+        with self.assertRaises(OSError):
+            response.read1(100)
+        self.assertTrue(operation.cancelled.is_set())
+        with self.assertRaises(client.SurfaceError):
+            response.read1(100)
+        raw.read1.assert_called_once_with(100)
 
 
 class ReceiverTests(unittest.TestCase):

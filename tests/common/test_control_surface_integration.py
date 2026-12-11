@@ -1,7 +1,11 @@
 """First-class root controls; no Tk display, network, SDK or input devices."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -25,6 +29,36 @@ def entry(payload):
 
 
 class ProvenanceTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('git'), 'Git required for checkout byte-fidelity regression')
+    def test_sdk_notices_survive_windows_style_checkout(self):
+        root = Path(__file__).resolve().parents[2]
+        names = ('streamdock-sdk-LICENSE.txt', 'ajazz-akp03e-sdk-LICENSE.txt')
+        # Only a disposable fixture repository; no edits to user/repository Git config.
+        env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+        env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM='1')
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / 'source'
+            fixture.mkdir()
+            (fixture / 'docs').mkdir()
+            for name in names:
+                (fixture / 'docs' / name).write_bytes((root / 'docs' / name).read_bytes())
+            if (root / '.gitattributes').exists():
+                shutil.copyfile(root / '.gitattributes', fixture / '.gitattributes')
+            def git(*args):
+                return subprocess.run(['git', '-c', 'core.autocrlf=true', *args], cwd=fixture,
+                                      env=env, check=True, capture_output=True, timeout=10)
+            git('init', '--quiet')
+            git('add', '--', 'docs')
+            if (fixture / '.gitattributes').exists():
+                git('add', '--', '.gitattributes')
+            checkout = Path(directory) / 'checkout'
+            checkout.mkdir()
+            git('checkout-index', '--all', '--prefix=' + checkout.as_posix() + '/')
+            for name in names:
+                with self.subTest(notice=name):
+                    self.assertEqual((checkout / 'docs' / name).read_bytes(),
+                                     (root / 'docs' / name).read_bytes())
+
     def test_source_pin_and_reference_license_are_retained(self):
         from proto import control_surface as wire
         root = Path(__file__).resolve().parents[2]
